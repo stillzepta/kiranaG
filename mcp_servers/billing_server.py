@@ -264,5 +264,75 @@ def list_recent_bills(limit: int = 10) -> dict:
     return {"bills": [row_to_dict(r) for r in rows]}
 
 
+@mcp.tool()
+def set_bill_payment(
+    bill_id: str,
+    payment_mode: str,
+    status: str = "paid",
+    add_to_udhaar: bool = False,
+) -> dict:
+    """Record payment (Razorpay Test) or add bill total to customer's shop Udhaar atomically."""
+    init_db()
+    conn = get_connection()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        bill = conn.execute("SELECT * FROM bills WHERE id = ?", (bill_id,)).fetchone()
+        if not bill:
+            conn.execute("ROLLBACK")
+            conn.close()
+            return {"success": False, "error": f"Bill '{bill_id}' not found"}
+
+        b = row_to_dict(bill)
+        cust_id = b["customer_id"]
+        total_paise = int(b.get("total_paise") or round(float(b.get("total", 0)) * 100))
+
+        # Idempotent if already settled with same status
+        if b.get("status") in ("paid", "udhaar") and b.get("status") == status:
+            cust = conn.execute("SELECT udhaar_balance_paise FROM customers WHERE id = ?", (cust_id,)).fetchone()
+            udhaar_paise = int(cust["udhaar_balance_paise"]) if cust else 0
+            conn.execute("ROLLBACK")
+            conn.close()
+            return {
+                "success": True,
+                "bill_id": bill_id,
+                "status": status,
+                "payment_mode": b["payment_mode"],
+                "udhaar_balance_paise": udhaar_paise,
+                "udhaar_balance": round(udhaar_paise / 100.0, 2),
+                "already_settled": True,
+            }
+
+        conn.execute(
+            "UPDATE bills SET payment_mode = ?, status = ? WHERE id = ?",
+            (payment_mode, status, bill_id),
+        )
+
+        if add_to_udhaar:
+            conn.execute(
+                "UPDATE customers SET udhaar_balance_paise = COALESCE(udhaar_balance_paise, 0) + ? WHERE id = ?",
+                (total_paise, cust_id),
+            )
+
+        cust = conn.execute("SELECT udhaar_balance_paise FROM customers WHERE id = ?", (cust_id,)).fetchone()
+        udhaar_paise = int(cust["udhaar_balance_paise"]) if cust else 0
+        conn.execute("COMMIT")
+        conn.close()
+        return {
+            "success": True,
+            "bill_id": bill_id,
+            "customer_id": cust_id,
+            "total_paise": total_paise,
+            "total": round(total_paise / 100.0, 2),
+            "payment_mode": payment_mode,
+            "status": status,
+            "udhaar_balance_paise": udhaar_paise,
+            "udhaar_balance": round(udhaar_paise / 100.0, 2),
+        }
+    except Exception as exc:
+        conn.execute("ROLLBACK")
+        conn.close()
+        return {"success": False, "error": str(exc)}
+
+
 if __name__ == "__main__":
     mcp.run()

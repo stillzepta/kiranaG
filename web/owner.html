@@ -72,6 +72,16 @@
       .summary button { font-size: 14px; padding: 8px; }
       .stock-card form { width: 100%; }
     }
+    .alert-banner {
+      background: #14532d; color: #ecfdf5; border: 2px solid #22c55e; border-radius: 14px;
+      padding: 14px 16px; margin-bottom: 12px; display: flex; justify-content: space-between;
+      align-items: center; gap: 12px; animation: pulseAlert 1.4s ease-in-out 3;
+    }
+    .alert-banner[hidden] { display: none; }
+    @keyframes pulseAlert {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5); }
+      50% { box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); }
+    }
   </style>
 </head>
 <body>
@@ -86,6 +96,16 @@
       <button type="button" data-tab="stock" data-low="true"><strong id="lowCount">—</strong> Need stock</button>
       <button type="button" data-tab="bills"><strong id="billCount">—</strong> Recent bills</button>
       <button type="button" data-tab="suppliers"><strong id="draftCount">—</strong> Supplier drafts</button>
+    </div>
+    <div id="orderAlertBanner" class="alert-banner" hidden role="alert">
+      <div>
+        <strong id="alertTitle">🔔 New Order Received!</strong>
+        <div id="alertBody" style="font-size:0.95rem;margin-top:2px;"></div>
+      </div>
+      <div class="row" style="gap:8px;">
+        <button type="button" id="soundToggle" style="background:#064e3b;color:#fff;border-color:#10b981;">🔔 Sound: ON</button>
+        <button type="button" id="clearAlertsBtn" style="background:#052e16;color:#bbf7d0;border-color:#22c55e;">Dismiss</button>
+      </div>
     </div>
     <nav aria-label="Shop tasks">
       <button type="button" data-tab="stock" aria-current="true">Stock</button>
@@ -142,7 +162,54 @@
     let activeTab = 'stock';
     let customer = '9876543210';
     let busy = false;
+    let soundOn = true;
+    const seenNotifs = new Set();
     const edits = new Map();
+
+    function playAlertChime() {
+      if (!soundOn) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        [880, 1174.66].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.18, ctx.currentTime + idx * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.14 + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + idx * 0.14);
+          osc.stop(ctx.currentTime + idx * 0.14 + 0.36);
+        });
+      } catch (_) {}
+    }
+
+    function updateNotifications(notifs) {
+      const banner = byId('orderAlertBanner');
+      if (!notifs || !notifs.length) {
+        banner.hidden = true;
+        return;
+      }
+      const latest = notifs[0];
+      byId('alertTitle').textContent = `🔔 ${latest.title}`;
+      byId('alertBody').textContent = `${latest.message} (${notifs.length} alert${notifs.length > 1 ? 's' : ''})`;
+      banner.hidden = false;
+
+      let hasNew = false;
+      for (const n of notifs) {
+        if (!seenNotifs.has(n.id)) {
+          seenNotifs.add(n.id);
+          hasNew = true;
+        }
+      }
+      if (hasNew) {
+        playAlertChime();
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification(latest.title, { body: latest.message });
+        }
+      }
+    }
 
     function status(message, error = false) {
       byId('status').textContent = message;
@@ -179,6 +246,7 @@
       byId('lowCount').textContent = state.low_stock.length;
       byId('billCount').textContent = state.bills.length;
       byId('draftCount').textContent = state.drafts.filter(draft => draft.status === 'draft').length;
+      updateNotifications(state.notifications || []);
       render();
       status(message);
     }
@@ -308,7 +376,27 @@
         await refresh('Demo data reset.');
       });
     });
+    byId('soundToggle').addEventListener('click', () => {
+      soundOn = !soundOn;
+      byId('soundToggle').textContent = soundOn ? '🔔 Sound: ON' : '🔕 Sound: OFF';
+      if (soundOn && 'Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    });
+    byId('clearAlertsBtn').addEventListener('click', () => run(byId('clearAlertsBtn'), async () => {
+      await request('/api/notifications/clear', {});
+      byId('orderAlertBanner').hidden = true;
+      await refresh('Alerts cleared.');
+    }));
     run(null, () => refresh());
+    setInterval(() => {
+      if (!busy && (!document.activeElement || document.activeElement.tagName !== 'TEXTAREA')) {
+        refresh().then(updateFromState).catch(() => {});
+      }
+    }, 3000);
+    function updateFromState() {
+      if (state && state.notifications) updateNotifications(state.notifications);
+    }
   </script>
 </body>
 </html>

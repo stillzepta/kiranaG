@@ -601,4 +601,6 @@ def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
         d["discount"] = round(d["discount_paise"] / 100.0, 2)
     if "total_paise" in d:
         d["total"] = round(d["total_paise"] / 100.0, 2)
+    if "udhaar_balance_paise" in d:
+        d["udhaar_balance"] = round((d["udhaar_balance_paise"] or 0) / 100.0, 2)
     return d

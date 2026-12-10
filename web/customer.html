@@ -337,6 +337,41 @@
       white-space: pre-wrap;
       margin-top: 6px;
     }
+    .udhaar-pill {
+      background: #422006;
+      border: 1px solid #d97706;
+      color: #fde68a;
+      border-radius: 20px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .btn-rzp {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-udhaar {
+      background: #78350f;
+      color: #fef3c7;
+      border: 1px solid #d97706;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .rzp-card {
+      width: 100%; max-width: 380px; background: #0f172a; border: 1px solid #334155;
+      border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+    }
+    .rzp-head { background: #1d4ed8; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; }
+    .rzp-body { padding: 18px 20px; }
   </style>
 </head>
 <body>
@@ -362,6 +397,31 @@
     </form>
   </div>
 
+  <!-- Razorpay Test Checkout Modal -->
+  <div class="login-overlay hidden" id="rzpModal">
+    <div class="rzp-card">
+      <div class="rzp-head">
+        <div>
+          <div style="font-weight:700;font-size:15px;">Razorpay Test Checkout</div>
+          <div style="font-size:11px;color:#dbeafe;" id="rzpOrderMeta">Order ID: ...</div>
+        </div>
+        <div style="font-weight:800;font-size:18px;" id="rzpAmountText">₹0</div>
+      </div>
+      <div class="rzp-body">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Select Test Payment Method:</div>
+        <select id="rzpMethod" style="width:100%;padding:10px;border-radius:8px;background:var(--panel-2);color:#fff;border:1px solid var(--border);margin-bottom:14px;">
+          <option value="UPI">UPI (Test: success@razorpay)</option>
+          <option value="Card">Test Card (4111 •••• 1111)</option>
+          <option value="Netbanking">Netbanking (Test Bank)</option>
+        </select>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn-rzp" style="flex:1;" onclick="confirmRazorpayTest()">Pay Now (Test Success)</button>
+          <button type="button" class="btn-logout" onclick="closeRzpModal()">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <header>
     <div class="brand">
       <div class="brand-icon">🛒</div>
@@ -371,6 +431,7 @@
       </div>
     </div>
     <div class="nav-actions">
+      <span class="udhaar-pill" id="udhaarBadge">📒 Udhaar: ₹0</span>
       <span class="user-badge" id="userBadge">Not logged in</span>
       <button class="btn-logout" onclick="logout()">Switch Number</button>
     </div>
@@ -511,6 +572,82 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       box.scrollTop = box.scrollHeight;
     }
 
+    let pendingRzpOrder = null;
+
+    function addPaymentOptions(bill) {
+      const box = document.getElementById('chatMessages');
+      addMsg(`Aapka bill ${bill.bill_id} (₹${bill.total}) ban gaya hai! Payment kaise karna chahenge?`, 'bot');
+      const wrap = document.createElement('div');
+      wrap.className = 'option-cards';
+      wrap.innerHTML = `
+        <button type="button" class="btn-rzp">💳 Pay Online (Razorpay Test)</button>
+        <button type="button" class="btn-udhaar">📒 Add to Shop Udhaar</button>
+      `;
+      const [rzpBtn, udhaarBtn] = wrap.querySelectorAll('button');
+      rzpBtn.onclick = () => startRazorpayPayment(bill.bill_id);
+      udhaarBtn.onclick = () => payWithUdhaar(bill.bill_id, wrap);
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function startRazorpayPayment(billId) {
+      const res = await fetch('/api/payments/razorpay/create-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bill_id: billId })
+      });
+      const order = await res.json();
+      if (!order.success) {
+        addMsg(`Payment start nahi ho paya: ${order.error}`, 'bot');
+        return;
+      }
+      pendingRzpOrder = order;
+      document.getElementById('rzpOrderMeta').textContent = `${order.mode} • ${order.order_id}`;
+      document.getElementById('rzpAmountText').textContent = `₹${order.amount}`;
+      document.getElementById('rzpModal').classList.remove('hidden');
+    }
+
+    function closeRzpModal() {
+      document.getElementById('rzpModal').classList.add('hidden');
+      pendingRzpOrder = null;
+    }
+
+    async function confirmRazorpayTest() {
+      if (!pendingRzpOrder) return;
+      const method = document.getElementById('rzpMethod').value;
+      const order = pendingRzpOrder;
+      closeRzpModal();
+      const res = await fetch('/api/payments/razorpay/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bill_id: order.bill_id,
+          razorpay_order_id: order.order_id,
+          razorpay_payment_id: `pay_test_${Date.now()}`,
+          method
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        addMsg(`✅ Payment successful! ${data.bill_id} (₹${data.total}) Razorpay Test (${method}) se paid ho gaya hai.`, 'bot');
+        await refreshCustomer();
+      }
+    }
+
+    async function payWithUdhaar(billId, wrap) {
+      const res = await fetch('/api/payments/udhaar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bill_id: billId })
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (wrap) wrap.remove();
+        addMsg(`📒 Done! ₹${data.total} aapke Shop Udhaar mein add ho gaya hai. Total Udhaar: ₹${data.udhaar_balance}`, 'bot');
+        await refreshCustomer();
+      }
+    }
+
     async function sendText(text) {
       if (!activePhone || !text.trim()) return;
       addMsg(text, 'user');
@@ -527,9 +664,8 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       if (data.bill) {
         latestQuote = null;
         awaitingConf = false;
-      }
-
-      if (data.pending_substitute && data.pending_substitute.length) {
+        addPaymentOptions(data.bill);
+      } else if (data.pending_substitute && data.pending_substitute.length) {
         addOptionCards(data.pending_substitute);
       } else if (awaitingConf && latestQuote) {
         addConfirmBar(`₹${latestQuote.total}`);
@@ -580,7 +716,9 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const state = await res.json();
       const cust = state.customer;
       const displayName = cust ? cust.name : 'Guest';
+      const udhaar = cust ? (cust.udhaar_balance || 0) : 0;
       document.getElementById('userBadge').textContent = `${displayName} • ${activePhone}`;
+      document.getElementById('udhaarBadge').textContent = `📒 Udhaar: ₹${udhaar}`;
 
       renderCart();
 
