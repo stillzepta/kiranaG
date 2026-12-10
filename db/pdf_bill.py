@@ -1,4 +1,4 @@
-"""Pure-Python PDF invoice generator for Sharma Kirana Store bills."""
+"""Pure-Python PDF invoice generator for Local Kirana Store bills."""
 
 from __future__ import annotations
 
@@ -104,7 +104,7 @@ def _build_pdf_document(content_stream: str) -> bytes:
 
 
 def render_bill_pdf(bill: dict[str, Any]) -> bytes:
-    """Render an itemized Sharma Kirana Store bill dictionary into PDF bytes."""
+    """Render an itemized Local Kirana Store bill dictionary into PDF bytes."""
     bill_id = _pdf_safe(bill.get("bill_id") or bill.get("id") or "BILL")
     customer_name = _pdf_safe(bill.get("customer_name") or bill.get("customer_phone") or "Customer")
     customer_phone = _pdf_safe(bill.get("customer_phone") or "")
@@ -138,7 +138,7 @@ def render_bill_pdf(bill: dict[str, Any]) -> bytes:
 
     # Header banner
     rect(40, 725, 515, 76, fill=(0.03, 0.37, 0.33))
-    text(58, 770, "SHARMA KIRANA STORE", size=18, bold=True, rgb=(1, 1, 1))
+    text(58, 770, "LOCAL KIRANA STORE", size=18, bold=True, rgb=(1, 1, 1))
     text(58, 748, "Smart Neighbourhood Kirana  |  Customer Invoice / Cash Memo", size=10, rgb=(0.82, 0.96, 0.90))
     text(435, 770, bill_id, size=14, bold=True, rgb=(1, 1, 1))
     text(435, 748, "TAX / RETAIL BILL", size=9, rgb=(0.82, 0.96, 0.90))
@@ -233,7 +233,7 @@ def render_bill_pdf(bill: dict[str, Any]) -> bytes:
 
     # Footer
     line(40, 74, 555, 74)
-    text(40, 56, "Thank you for shopping at Sharma Kirana Store!", size=9, bold=True, rgb=(0.25, 0.30, 0.36))
+    text(40, 56, "Thank you for shopping at Local Kirana Store!", size=9, bold=True, rgb=(0.25, 0.30, 0.36))
     text(40, 42, "Generated digitally via Apna Kirana AI", size=8, rgb=(0.48, 0.53, 0.59))
 
     return _build_pdf_document("\n".join(cmds))

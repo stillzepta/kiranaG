@@ -94,7 +94,7 @@ def draft_reorder_message(
             )
             msg = (
                 f"Namaste {first_name} ji,\n"
-                f"Sharma Kirana Store se reorder list:\n"
+                f"Local Kirana Store se reorder list:\n"
                 f"{item_lines}\n"
                 f"Please {sup['delivery_eta']} tak bhej dijiye. Dhanyavaad!"
             )

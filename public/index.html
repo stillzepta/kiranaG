@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sharma Kirana Store — Shop &amp; Chat</title>
+  <title>Local Kirana Store — Shop &amp; Chat</title>
   <style>
     :root {
       --bg: #0b141a;
@@ -551,7 +551,7 @@
   <div class="login-overlay" id="loginOverlay">
     <form class="login-card" onsubmit="event.preventDefault(); submitLogin();">
       <div class="login-logo">🛒</div>
-      <h2>Sharma Kirana Store</h2>
+      <h2>Local Kirana Store</h2>
       <p class="sub">Enter your WhatsApp / mobile number to start shopping</p>
       <div class="login-field">
         <label for="phoneInput">Mobile Number</label>
@@ -575,7 +575,7 @@
       <div class="rzp-head" style="background:#075e54;">
         <div>
           <div style="font-weight:700;font-size:15px;">Pay Online via UPI QR</div>
-          <div style="font-size:11px;color:#d1fae5;" id="qrOrderMeta">Sharma Kirana Store</div>
+          <div style="font-size:11px;color:#d1fae5;" id="qrOrderMeta">Local Kirana Store</div>
         </div>
         <div style="font-weight:800;font-size:18px;" id="qrAmountText">₹0</div>
       </div>
@@ -611,7 +611,7 @@
     <div class="brand">
       <div class="brand-icon">🛒</div>
       <div>
-        <h1>Sharma Kirana Store</h1>
+        <h1>Local Kirana Store</h1>
         <p>Type or speak your order in Hinglish</p>
       </div>
     </div>
@@ -626,7 +626,7 @@
   <div class="layout">
     <div class="chat-col">
       <div class="chat-messages" id="chatMessages">
-        <div class="msg bot">Namaste! 🙏 Sharma Kirana Store mein aapka swagat hai.
+        <div class="msg bot">Namaste! 🙏 Local Kirana Store mein aapka swagat hai.
 Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       </div>
 
@@ -706,7 +706,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         }
         repayment = {customer, amount_paise: data.amount_paise};
         const parameters = new URLSearchParams({
-          pa: data.upi_id, pn: 'Sharma Kirana Store', am: amount, cu: 'INR', tn: 'Udhaar repayment',
+          pa: data.upi_id, pn: 'Local Kirana Store', am: amount, cu: 'INR', tn: 'Udhaar repayment',
         });
         udhaarElement('openUdhaarUpi').href = 'upi://pay?' + parameters;
         udhaarElement('udhaarPayee').textContent = 'UPI ID: ' + data.upi_id;
@@ -972,7 +972,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       card.innerHTML = `
         <div class="bill-card-head">
           <div>
-            <div class="bill-card-title">🧾 Sharma Kirana Store • ${escHtml(billId)}</div>
+            <div class="bill-card-title">🧾 Local Kirana Store • ${escHtml(billId)}</div>
             <div class="recipe-meta">${escHtml(bill.customer_name || activePhone)}</div>
           </div>
           <span class="bill-badge ${info.cls}">${info.label}</span>
@@ -1052,7 +1052,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const fee = fulfillment === 'delivery' ? DELIVERY_FEE : 0;
       const amount = payableTotal ?? (Number(bill.total || 0) + fee);
       pendingQrBill = { bill, wrap, fulfillment };
-      const upiUri = `upi://pay?pa=sharmakirana@upi&pn=Sharma%20Kirana%20Store&am=${amount}&cu=INR&tn=${encodeURIComponent(bill.bill_id)}`;
+      const upiUri = `upi://pay?pa=sharmakirana@upi&pn=Local%20Kirana%20Store&am=${amount}&cu=INR&tn=${encodeURIComponent(bill.bill_id)}`;
       document.getElementById('qrOrderMeta').textContent = `${fulfillment === 'delivery' ? `🚚 Home Delivery (+₹${DELIVERY_FEE})` : 'Pickup'} • ${bill.bill_id}`;
       document.getElementById('qrAmountText').textContent = `₹${amount}`;
       document.getElementById('qrImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=${encodeURIComponent(upiUri)}`;
@@ -1374,7 +1374,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         if (hist.length) {
           box.innerHTML = '';
           hist.forEach(m => {
-            const match = m.role === 'bot' && String(m.message || '').match(/Sharma Kirana Store\s+[—-]\s+(BILL-[A-Za-z0-9_-]+)/);
+            const match = m.role === 'bot' && String(m.message || '').match(/(?:Local|Sharma) Kirana Store\s+[—-]\s+(BILL-[A-Za-z0-9_-]+)/);
             const matchedBill = match ? billsMap.get(match[1]) : null;
             if (matchedBill) {
               addMsg(`Done! Aapka bill ${match[1]} ready hai:`, 'bot');
@@ -1384,7 +1384,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
             }
           });
         } else {
-          box.innerHTML = `<div class="msg bot">Namaste ${displayName}! 🙏 Sharma Kirana Store mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
+          box.innerHTML = `<div class="msg bot">Namaste ${displayName}! 🙏 Local Kirana Store mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
         }
         try {
           const cartRes = await fetch(`/api/cart?customer=${encodeURIComponent(activePhone)}`);

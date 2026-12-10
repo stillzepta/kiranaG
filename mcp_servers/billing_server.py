@@ -48,7 +48,7 @@ def _build_receipt(
     total_paise: int,
     payment_mode: str,
 ) -> str:
-    receipt_lines = [f"🧾 *Sharma Kirana Store — {bill_id}*", f"Customer: {cust_name}", ""]
+    receipt_lines = [f"🧾 *Local Kirana Store — {bill_id}*", f"Customer: {cust_name}", ""]
     for idx, line in enumerate(lines, start=1):
         receipt_lines.append(
             f"{idx}. {line['name']} × {line['qty']} = {format_paise(line['line_total_paise'])}"
@@ -222,7 +222,7 @@ def checkout_quote(quote_id: str, customer_id: str, items: list[dict]) -> dict:
                     (customer_id, bill_id, product_id, product_name, category, quantity, unit_price_paise, purchased_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                     (customer_id, bill_id, line["product_id"], product["name"], product["category"], line["qty"], line["unit_price_paise"], now))
-        receipt_lines = [f"🧾 *Sharma Kirana Store — {bill_id}*", f"Customer: {customer['name']}", ""]
+        receipt_lines = [f"🧾 *Local Kirana Store — {bill_id}*", f"Customer: {customer['name']}", ""]
         receipt_lines += [f"{i}. {line['name']} × {line['qty']} = ₹{line['line_total']:.0f}" for i, line in enumerate(lines, 1)]
         receipt_lines += ["", f"*Total: {format_paise(total)}* (UPI/Cash)"]
         result = {"success": True, "quote_id": quote_id, "bill_id": bill_id, "customer_id": customer_id,

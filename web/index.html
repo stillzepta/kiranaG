@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sharma Kirana Chat</title>
+  <title>Local Kirana Store Chat</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -258,7 +258,7 @@
     <div class="brand">
       <div class="brand-icon">🛒</div>
       <div>
-        <h1>Sharma Kirana Store</h1>
+        <h1>Local Kirana Store</h1>
         <p>Order in English or Hinglish</p>
       </div>
     </div>
@@ -317,7 +317,7 @@
     let activeActions = 0;
     let activeQuote = null;
     let selectedCustomer = document.getElementById('customerSelect').value;
-    const initialGreeting = 'Namaste Rahul bhai! 🙏 Sharma Kirana Store mein aapka swagat hai.\nAaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)';
+    const initialGreeting = 'Namaste Rahul bhai! 🙏 Local Kirana Store mein aapka swagat hai.\nAaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)';
 
     function setActionBusy(delta) {
       activeActions += delta;
@@ -365,7 +365,7 @@
       controls.forEach(control => control.disabled = true);
       input.value = '';
       addChatMessage(text, 'user');
-      status.textContent = 'Waiting for Sharma Kirana…';
+      status.textContent = 'Waiting for Local Kirana Store…';
 
       setActionBusy(1);
       try {
