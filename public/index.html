@@ -663,10 +663,6 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       <p id="voiceStatus" class="voice-status" role="status"></p>
       <form class="chat-input" onsubmit="event.preventDefault(); sendMessage();">
         <input id="msgInput" type="text" aria-label="Order message" placeholder="Type your order…" autocomplete="off" />
-        <select id="voiceLanguage" class="voice-language" aria-label="Speech language">
-          <option value="hi-IN" lang="hi">हिंदी</option>
-          <option value="en-IN">English</option>
-        </select>
         <button id="voiceButton" type="button" class="btn-voice" aria-pressed="false" aria-describedby="voiceStatus">🎙 Speak</button>
         <button type="submit" class="btn-send">Send</button>
       </form>
@@ -1197,7 +1193,6 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     }
 
     const voiceButton = document.getElementById('voiceButton');
-    const voiceLanguage = document.getElementById('voiceLanguage');
     const voiceStatus = document.getElementById('voiceStatus');
     const voiceInput = document.getElementById('msgInput');
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1205,12 +1200,6 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     let serverVoiceAvailable = false;
     let useBrowserNext = false;
     let voiceSession = null;
-    voiceLanguage.value = sessionStorage.getItem('kirana_voice_language') === 'en-IN' ? 'en-IN' : 'hi-IN';
-    voiceLanguage.addEventListener('change', () => {
-      cancelVoice();
-      sessionStorage.setItem('kirana_voice_language', voiceLanguage.value);
-      voiceStatus.textContent = '';
-    });
 
     fetch('/api/voice/stt', {cache: 'no-store'})
       .then(response => response.ok ? response.json() : null)
@@ -1360,7 +1349,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         return;
       }
 
-      const session = {language: voiceLanguage.value, stop() {}, cancel() {}};
+      const session = {language: useServer ? 'unknown' : 'en-IN', stop() {}, cancel() {}};
       voiceSession = session;
       voiceButton.disabled = true;
       voiceStatus.textContent = 'Starting microphone…';
