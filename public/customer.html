@@ -371,6 +371,24 @@
       font-size: 14px;
       outline: none;
     }
+    .voice-language {
+      flex: 0 0 auto;
+      width: 72px;
+      min-height: 44px;
+      padding-inline: 6px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      background: var(--panel-2);
+      color-scheme: dark;
+      font: inherit;
+      font-size: 14px;
+    }
+    @media (max-width: 450px) {
+      .chat-input { gap: 6px; padding-inline: 8px; }
+      .chat-input input { padding-inline: 10px; font-size: 16px; }
+      .chat-input .btn-send { padding-inline: 12px; }
+    }
     .btn-send {
       background: var(--wa-teal);
       border: none;
@@ -636,6 +654,10 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       <p id="voiceStatus" class="voice-status" role="status"></p>
       <form class="chat-input" onsubmit="event.preventDefault(); sendMessage();">
         <input id="msgInput" type="text" aria-label="Order message" placeholder="Type your order…" autocomplete="off" />
+        <select id="voiceLanguage" class="voice-language" aria-label="Speech language">
+          <option value="hi-IN" lang="hi">हिंदी</option>
+          <option value="en-IN">English</option>
+        </select>
         <button id="voiceButton" type="button" class="btn-voice" aria-pressed="false" aria-describedby="voiceStatus">🎙 Speak</button>
         <button type="submit" class="btn-send">Send</button>
       </form>
@@ -784,17 +806,29 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       document.getElementById('loginOverlay').classList.remove('hidden');
     }
 
+    function formatChatHtml(text) {
+      const escaped = String(text ?? '').replace(/[&<>"']/g, ch =>
+        ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch]
+      );
+      return escaped
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>');
+    }
+
     function addMsg(text, role) {
       const box = document.getElementById('chatMessages');
       const div = document.createElement('div');
       div.className = `msg ${role}`;
-      div.textContent = text;
+      const body = document.createElement('div');
+      body.innerHTML = formatChatHtml(text);
+      div.appendChild(body);
       const meta = document.createElement('div');
       meta.className = 'msg-meta';
       meta.textContent = role === 'user' ? 'You' : 'Kirana Uncle';
       div.appendChild(meta);
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
+      return div;
     }
 
     function addOptionCards(pendingList) {
@@ -1107,12 +1141,18 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       if (!activePhone || !text.trim()) return;
       const customer = activePhone;
       addMsg(text, 'user');
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customer, message: text, quote_id: quoteId })
-      });
-      const data = await res.json();
+      const typingEl = addMsg('Kirana Uncle is typing…', 'bot');
+      let data;
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customer, message: text, quote_id: quoteId })
+        });
+        data = await res.json();
+      } finally {
+        typingEl.remove();
+      }
       if (customer !== activePhone) return;
 
       latestQuote = data.provisional_bill || latestQuote;
@@ -1148,6 +1188,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     }
 
     const voiceButton = document.getElementById('voiceButton');
+    const voiceLanguage = document.getElementById('voiceLanguage');
     const voiceStatus = document.getElementById('voiceStatus');
     const voiceInput = document.getElementById('msgInput');
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1155,6 +1196,12 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     let serverVoiceAvailable = false;
     let useBrowserNext = false;
     let voiceSession = null;
+    voiceLanguage.value = sessionStorage.getItem('kirana_voice_language') === 'en-IN' ? 'en-IN' : 'hi-IN';
+    voiceLanguage.addEventListener('change', () => {
+      cancelVoice();
+      sessionStorage.setItem('kirana_voice_language', voiceLanguage.value);
+      voiceStatus.textContent = '';
+    });
 
     fetch('/api/voice/stt', {cache: 'no-store'})
       .then(response => response.ok ? response.json() : null)
@@ -1186,16 +1233,18 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       }
     }
 
-    function showListening() {
+    function showListening(session) {
       voiceButton.disabled = false;
       voiceButton.setAttribute('aria-pressed', 'true');
       voiceButton.textContent = '■ Stop';
-      voiceStatus.textContent = 'Listening… Say “aur” between items, then tap Stop.';
+      voiceStatus.textContent = session.language === 'hi-IN'
+        ? 'सुन रहे हैं… बोलने के बाद Stop दबाएँ।'
+        : 'Listening in English… Tap Stop when finished.';
     }
 
     function startBrowserVoice(session) {
       const recognition = new Recognition();
-      recognition.lang = 'en-IN';
+      recognition.lang = session.language;
       recognition.interimResults = false;
       let transcript = '';
       session.stop = () => recognition.stop();
@@ -1204,7 +1253,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         recognition.onerror = null;
         recognition.abort();
       };
-      recognition.onstart = () => { if (voiceSession === session) showListening(); };
+      recognition.onstart = () => { if (voiceSession === session) showListening(session); };
       recognition.onresult = event => {
         transcript = Array.from(event.results, result => result[0].transcript).join(' ').trim();
       };
@@ -1266,7 +1315,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
           const response = await fetch('/api/voice/stt', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({audio_base64: audio, mime_type: mimeType}),
+            body: JSON.stringify({audio_base64: audio, mime_type: mimeType, language_code: session.language}),
             signal: upload.signal
           });
           const data = await response.json();
@@ -1284,7 +1333,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       timer = setTimeout(() => {
         if (voiceSession === session && recorder.state === 'recording') recorder.stop();
       }, 20000);
-      showListening();
+      showListening(session);
     }
 
     voiceButton.addEventListener('click', async () => {
@@ -1298,11 +1347,11 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
 
       const useServer = serverVoiceAvailable && canRecord && !useBrowserNext;
       if (!useServer && !Recognition) {
-        voiceStatus.textContent = 'Voice typing is unavailable here. Use your keyboard microphone or type your order.';
+        voiceStatus.textContent = 'Voice typing is unavailable in this browser. Use your keyboard microphone with Hindi selected.';
         return;
       }
 
-      const session = {stop() {}, cancel() {}};
+      const session = {language: voiceLanguage.value, stop() {}, cancel() {}};
       voiceSession = session;
       voiceButton.disabled = true;
       voiceStatus.textContent = 'Starting microphone…';

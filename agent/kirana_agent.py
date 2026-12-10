@@ -91,10 +91,22 @@ class KiranaAgent:
             if named and not any(named.replace("'","") in i["name"].lower().replace("'","") for i in cart.quote_items):
                 return {"reply":"Yeh item active quote mein nahi hai. Quote review karke confirm karein.","customer":customer,"quote":self._quote_info(cart),"mcp_trace":trace}
             return await self._checkout(customer,nick,cart,trace)
-        if cart and re.search(r"\b(rehne do|skip|remove)\b", lower):
+        if cart and re.search(r"\b(rehne do|skip|remove|hata do|nikal do|kam karo)\b", lower):
             if cart.missing_items:
                 skipped = cart.missing_items.pop(0)
                 return await self._quote(customer, cart, trace, f"Theek hai, {skipped['requested_name']} skip kar diya.")
+            rem_tokens = [t for t in re.findall(r"[a-z0-9]+", lower) if t not in ("rehne", "do", "skip", "remove", "hata", "nikal", "kam", "karo", "item", "from", "cart")]
+            if rem_tokens:
+                kept = [
+                    i for i in cart.quote_items
+                    if not any(t in i["name"].lower() or (t == "doodh" and "milk" in i["name"].lower()) for t in rem_tokens)
+                ]
+                if len(kept) < len(cart.quote_items):
+                    cart.quote_items = kept
+                    if not cart.quote_items:
+                        self._clear_cart(cid)
+                        return {"reply": "Cart khaali ho gaya hai. Naya order bataiye!", "customer": customer, "cart_cancelled": True, "mcp_trace": trace}
+                    return await self._quote(customer, cart, trace, "Item cart se hata diya.")
             cart.quote_items=[i for i in cart.quote_items if not ("biscuit" in lower and "biscuit" in i["name"].lower())]
             return await self._quote(customer,cart,trace,"Item hata diya.")
         if lower in ("cart","cart dikhao","show cart","bill phir se batao") and cart: return await self._quote(customer,cart,trace)

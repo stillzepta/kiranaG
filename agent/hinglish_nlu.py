@@ -86,6 +86,21 @@ FILLER_PHRASES = (
     "do you have",
     "is there",
     "have you got",
+    "kitne ka hai",
+    "kitne ki hai",
+    "kitne ka",
+    "kitne ki",
+    "kya price hai",
+    "price kya hai",
+    "kya rate hai",
+    "rate kya hai",
+    "how much is",
+    "how much",
+    "price",
+    "rate",
+    "daam",
+    "bhaav",
+    "kitna bacha",
 )
 
 AVAILABILITY_MARKERS = (
@@ -98,6 +113,14 @@ AVAILABILITY_MARKERS = (
     "do you have",
     "is there",
     "have you got",
+    "kitne ka",
+    "kitne ki",
+    "price",
+    "rate",
+    "daam",
+    "bhaav",
+    "how much",
+    "kitna bacha",
 )
 
 UNIT_WORDS = (
