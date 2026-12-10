@@ -102,7 +102,8 @@ async def health() -> dict:
     return {
         "status": "ok",
         "mcp_connected": hub.connected,
-        "mcp_servers": list(hub.sessions.keys()),
+        "mcp_mode": hub.mode,
+        "mcp_servers": list(dict.fromkeys(hub.tool_to_server.values())),
         "mcp_tools_count": len(hub.tools_metadata),
         "ai_enabled": agent.deepseek.enabled,
         "ai_provider": agent.deepseek.provider,
