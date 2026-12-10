@@ -13,7 +13,12 @@ DEFAULT_DB_PATH = str(Path(__file__).resolve().parent.parent / "kirana_store.db"
 
 
 def get_db_path() -> str:
-    return os.environ.get("KIRANA_DB_PATH", DEFAULT_DB_PATH)
+    if "KIRANA_DB_PATH" in os.environ:
+        return os.environ["KIRANA_DB_PATH"]
+    root_dir = Path(__file__).resolve().parent.parent
+    if os.environ.get("VERCEL") or not os.access(root_dir, os.W_OK):
+        return "/tmp/kirana_store.db"
+    return DEFAULT_DB_PATH
 
 
 def get_connection(db_path: str | None = None, timeout: float = 10.0) -> sqlite3.Connection:

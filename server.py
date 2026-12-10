@@ -35,10 +35,15 @@ agent = KiranaAgent(hub)
 recent_mcp_traces: list[dict] = []
 
 
+async def _ensure_ready() -> None:
+    init_db()
+    if not hub.connected:
+        await hub.connect()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
-    await hub.connect()
+    await _ensure_ready()
     try:
         yield
     finally:
@@ -64,6 +69,7 @@ class RestockRequest(BaseModel):
 
 @app.get("/health")
 async def health() -> dict:
+    await _ensure_ready()
     return {
         "status": "ok",
         "mcp_connected": hub.connected,
@@ -85,6 +91,7 @@ async def owner_dashboard() -> str:
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict:
+    await _ensure_ready()
     res = await agent.handle_message(req.customer, req.message)
     trace = res.get("mcp_trace", [])
     if trace:
@@ -95,6 +102,7 @@ async def chat(req: ChatRequest) -> dict:
 
 @app.get("/api/state")
 async def get_state(customer: str = "9876543210") -> dict:
+    await _ensure_ready()
     inv = await hub.call_tool("list_inventory", {})
     low = await hub.call_tool("get_low_stock_products", {})
     bills = await hub.call_tool("list_recent_bills", {"limit": 20})
