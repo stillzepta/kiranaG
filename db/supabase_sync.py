@@ -186,6 +186,12 @@ async def fetch_customer_bills(customer_phone: str, limit: int = 5) -> list[dict
     return await fetch_bills(limit=limit, customer_phone=customer_phone)
 
 
+async def fetch_bill_by_id(bill_id: str) -> dict[str, Any] | None:
+    """Fetch a single bill by ID from Supabase."""
+    rows = await _supabase_get("kirana_bills", {"id": f"eq.{bill_id}", "limit": "1"})
+    return rows[0] if rows else None
+
+
 async def save_notification(notif: dict[str, Any]) -> None:
     if not is_enabled():
         return

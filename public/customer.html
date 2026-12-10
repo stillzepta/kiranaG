@@ -286,6 +286,76 @@
     .recipe-label input[type="checkbox"] { accent-color: var(--wa-teal); width: 16px; height: 16px; flex-shrink: 0; }
     .recipe-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
     .recipe-actions { display: flex; gap: 8px; margin-top: 2px; }
+    .bill-card {
+      align-self: flex-start;
+      width: min(420px, 92%);
+      background: var(--panel);
+      border: 1px solid #0f766e;
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .bill-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .bill-card-title { font-size: 13px; font-weight: 700; color: #fff; }
+    .bill-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 12px;
+      background: #134e4a;
+      color: #5eead4;
+      border: 1px solid #0f766e;
+      white-space: nowrap;
+    }
+    .bill-badge.paid { background: #064e3b; color: #6ee7b7; border-color: #10b981; }
+    .bill-badge.udhaar { background: #422006; color: #fde68a; border-color: #d97706; }
+    .bill-items { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+    .bill-item-line { display: flex; justify-content: space-between; gap: 8px; color: var(--text); }
+    .bill-card-total {
+      display: flex;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--accent);
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+    }
+    .btn-pdf {
+      background: var(--wa-teal);
+      color: #0b141a;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-pdf:hover { filter: brightness(1.08); }
+    .btn-pdf:disabled { opacity: 0.65; cursor: wait; }
+    .btn-pdf-sm {
+      background: #134e4a;
+      color: #5eead4;
+      border: 1px solid #0f766e;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-pdf-sm:hover { background: var(--wa-teal); color: #0b141a; }
 
     .chat-input {
       display: flex;
@@ -714,6 +784,84 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
 
     let pendingQrBill = null;
 
+    function billStatusInfo(bill) {
+      const st = String(bill?.status || 'confirmed').toLowerCase();
+      if (st === 'paid') return { label: 'Paid', cls: 'paid' };
+      if (st === 'udhaar') return { label: 'Udhaar', cls: 'udhaar' };
+      return { label: 'Pending', cls: '' };
+    }
+
+    async function downloadBillPdf(billId, button) {
+      if (!billId || !activePhone) return;
+      const origText = button ? button.textContent : '';
+      if (button) { button.disabled = true; button.textContent = 'Downloading…'; }
+      try {
+        const res = await fetch(`/api/bills/${encodeURIComponent(billId)}/pdf?customer=${encodeURIComponent(activePhone)}`, {
+          cache: 'no-store'
+        });
+        if (!res.ok) throw new Error('Could not generate PDF');
+        const blob = await res.blob();
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = `${billId}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+      } catch (err) {
+        addMsg('PDF bill abhi download nahi ho saka, kripya dubara try karein.', 'bot');
+      } finally {
+        if (button) { button.disabled = false; button.textContent = origText; }
+      }
+    }
+
+    function addBillCard(bill) {
+      if (!bill) return;
+      const billId = bill.bill_id || bill.id;
+      if (!billId) return;
+      const box = document.getElementById('chatMessages');
+      const card = document.createElement('div');
+      card.className = 'bill-card';
+      card.dataset.billCard = billId;
+
+      const items = bill.items || bill.items_json || [];
+      const info = billStatusInfo(bill);
+      const linesHtml = items.map(i => {
+        const qty = i.qty || i.quantity || 1;
+        const amt = i.line_total ?? ((i.line_total_paise || 0) / 100);
+        return `<div class="bill-item-line"><span>${escHtml(i.name)} × ${qty}</span><strong>₹${amt}</strong></div>`;
+      }).join('');
+
+      card.innerHTML = `
+        <div class="bill-card-head">
+          <div>
+            <div class="bill-card-title">🧾 Sharma Kirana Store • ${escHtml(billId)}</div>
+            <div class="recipe-meta">${escHtml(bill.customer_name || activePhone)}</div>
+          </div>
+          <span class="bill-badge ${info.cls}">${info.label}</span>
+        </div>
+        <div class="bill-items">${linesHtml || '<span class="recipe-meta">Itemized bill ready</span>'}</div>
+        <div class="bill-card-total"><span>Total</span><span>₹${bill.total}</span></div>
+        <button type="button" class="btn-pdf">📄 Download PDF Bill (${escHtml(billId)})</button>
+      `;
+
+      const dlBtn = card.querySelector('.btn-pdf');
+      dlBtn.onclick = () => downloadBillPdf(billId, dlBtn);
+      box.appendChild(card);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function updateBillCardStatus(billId, status) {
+      const card = document.querySelector(`[data-bill-card="${CSS.escape(billId)}"]`);
+      if (!card) return;
+      const badge = card.querySelector('.bill-badge');
+      if (!badge) return;
+      const info = billStatusInfo({ status });
+      badge.className = `bill-badge ${info.cls}`;
+      badge.textContent = info.label;
+    }
+
     function addPaymentOptions(bill) {
       const box = document.getElementById('chatMessages');
       addMsg(`Aapka bill ${bill.bill_id} (₹${bill.total}) ban gaya hai! 🚚 Delivery chahiye ya 🛍️ Take Away?`, 'bot');
@@ -768,6 +916,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const data = await res.json();
       if (data.success) {
         if (wrap) wrap.remove();
+        updateBillCardStatus(data.bill_id, 'paid');
         const msg = fulfillment === 'delivery'
           ? `✅ Payment received! ${data.bill_id} (₹${data.total}) paid ho gaya hai — hum aapka order abhi deliver karne bhej rahe hain! 🚚`
           : `✅ Payment received! ${data.bill_id} (₹${data.total}) UPI QR se paid ho gaya hai.`;
@@ -785,6 +934,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const data = await res.json();
       if (data.success) {
         if (wrap) wrap.remove();
+        updateBillCardStatus(billId, 'udhaar');
         addMsg(`📒 Done! ₹${data.total} aapke Shop Udhaar mein add ho gaya hai. Total Udhaar: ₹${data.udhaar_balance}`, 'bot');
         await refreshCustomer();
       }
@@ -799,20 +949,29 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         body: JSON.stringify({ customer: activePhone, message: text })
       });
       const data = await res.json();
-      addMsg(data.reply, 'bot');
 
       latestQuote = data.provisional_bill || latestQuote;
       awaitingConf = Boolean(data.awaiting_confirmation);
       if (data.bill || data.cart_cancelled) {
         latestQuote = null;
         awaitingConf = false;
-        if (data.bill) addPaymentOptions(data.bill);
-      } else if (data.recipe_bundle && (data.recipe_bundle.available_products || []).length) {
-        addRecipeCard(data.recipe_bundle);
-      } else if (data.pending_substitute && data.pending_substitute.length) {
-        addOptionCards(data.pending_substitute);
-      } else if (awaitingConf && latestQuote) {
-        addConfirmBar(`₹${latestQuote.total}`);
+        if (data.bill) {
+          const bid = data.bill.bill_id || data.bill.id;
+          addMsg(`Done! Aapka bill ${bid} ready hai. Neeche se PDF download karein:`, 'bot');
+          addBillCard(data.bill);
+          addPaymentOptions(data.bill);
+        } else {
+          addMsg(data.reply, 'bot');
+        }
+      } else {
+        addMsg(data.reply, 'bot');
+        if (data.recipe_bundle && (data.recipe_bundle.available_products || []).length) {
+          addRecipeCard(data.recipe_bundle);
+        } else if (data.pending_substitute && data.pending_substitute.length) {
+          addOptionCards(data.pending_substitute);
+        } else if (awaitingConf && latestQuote) {
+          addConfirmBar(`₹${latestQuote.total}`);
+        }
       }
 
       await refreshCustomer();
@@ -1039,9 +1198,19 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       if (restoreChat) {
         const box = document.getElementById('chatMessages');
         const hist = state.chat_history || [];
+        const billsMap = new Map((state.bills || []).map(b => [b.id || b.bill_id, b]));
         if (hist.length) {
           box.innerHTML = '';
-          hist.forEach(m => addMsg(m.message, m.role));
+          hist.forEach(m => {
+            const match = m.role === 'bot' && String(m.message || '').match(/Sharma Kirana Store\s+[—-]\s+(BILL-[A-Za-z0-9_-]+)/);
+            const matchedBill = match ? billsMap.get(match[1]) : null;
+            if (matchedBill) {
+              addMsg(`Done! Aapka bill ${match[1]} ready hai:`, 'bot');
+              addBillCard(matchedBill);
+            } else {
+              addMsg(m.message, m.role);
+            }
+          });
         } else {
           box.innerHTML = `<div class="msg bot">Namaste ${displayName}! 🙏 Sharma Kirana Store mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
         }
@@ -1085,16 +1254,40 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
 
       const custId = cust?.id;
       const bills = (state.bills || []).filter(b => b.customer_id === custId || b.customer_phone === activePhone);
-      document.getElementById('myBills').innerHTML = bills.length
-        ? bills.slice(0, 4).map(b => `
-            <div style="margin-bottom:8px;">
-              <div style="display:flex;justify-content:space-between;font-size:13px;">
-                <strong>${b.id}</strong>
-                <span style="color:var(--accent);">₹${b.total}</span>
-              </div>
-              <div class="bill-box">${(b.items_json || []).map(i => `${i.name} × ${i.qty} = ₹${i.line_total}`).join('\n')}</div>
-            </div>`).join('')
-        : 'No bills yet.';
+      const myBillsEl = document.getElementById('myBills');
+      myBillsEl.innerHTML = '';
+      if (!bills.length) {
+        myBillsEl.textContent = 'No bills yet.';
+      } else {
+        bills.slice(0, 4).forEach(b => {
+          const bid = b.id || b.bill_id;
+          const info = billStatusInfo(b);
+          const items = b.items_json || b.items || [];
+          const itemsHtml = items.map(i => {
+            const qty = i.qty || i.quantity || 1;
+            const amt = i.line_total ?? ((i.line_total_paise || 0) / 100);
+            return `<div class="bill-item-line"><span>${escHtml(i.name)} × ${qty}</span><span>₹${amt}</span></div>`;
+          }).join('');
+          const wrap = document.createElement('div');
+          wrap.className = 'bill-box';
+          wrap.style.marginBottom = '10px';
+          wrap.style.fontFamily = 'inherit';
+          wrap.style.whiteSpace = 'normal';
+          wrap.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;gap:6px;margin-bottom:6px;">
+              <span><strong>${escHtml(bid)}</strong> <span class="bill-badge ${info.cls}" style="font-size:10px;padding:1px 6px;">${info.label}</span></span>
+              <span style="display:flex;align-items:center;gap:6px;">
+                <strong style="color:var(--accent);">₹${b.total}</strong>
+                <button type="button" class="btn-pdf-sm">📄 PDF</button>
+              </span>
+            </div>
+            <div class="bill-items" style="font-size:12px;">${itemsHtml}</div>
+          `;
+          const btn = wrap.querySelector('.btn-pdf-sm');
+          btn.onclick = () => downloadBillPdf(bid, btn);
+          myBillsEl.appendChild(wrap);
+        });
+      }
     }
 
     if (activePhone) {

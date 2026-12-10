@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from agent.kirana_agent import KiranaAgent
 from agent.mcp_hub import MCPHub
 from db import supabase_sync as sb
+from db.pdf_bill import render_bill_pdf
 from db.store_db import get_connection, init_db, row_to_dict
 from voice import voice_router
 from whatsapp import whatsapp_router
@@ -362,6 +363,53 @@ async def invoices(limit: int = 20) -> dict:
 @app.get("/api/invoices/{invoice_id}", dependencies=[Depends(require_owner)])
 async def invoice(invoice_id: str) -> dict:
     return await hub.call_tool("get_bill", {"bill_id": invoice_id})
+
+
+@app.get("/api/bills/{bill_id}/pdf")
+async def download_bill_pdf(bill_id: str, customer: str = Query(...)) -> Response:
+    await _ensure_ready()
+    clean_id = bill_id.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", clean_id):
+        raise HTTPException(400, "Invalid bill ID")
+
+    prof = await hub.call_tool("get_customer_profile", {"identifier": customer})
+    cust = prof.get("customer") if prof.get("found") else None
+    norm_phone = sb._normalize_phone(customer)
+
+    bill_res = await hub.call_tool("get_bill", {"bill_id": clean_id})
+    bill = bill_res.get("bill") if bill_res.get("found") else None
+    if not bill:
+        bill = await sb.fetch_bill_by_id(clean_id)
+    if not bill:
+        raise HTTPException(404, "Bill not found")
+
+    bill_cust_id = bill.get("customer_id")
+    bill_phone = sb._normalize_phone(bill.get("customer_phone") or "") if bill.get("customer_phone") else ""
+    owns_by_id = bool(cust and bill_cust_id and bill_cust_id == cust.get("id"))
+    owns_by_phone = bool(bill_phone and bill_phone == norm_phone)
+    if not (owns_by_id or owns_by_phone):
+        if bill_cust_id and not bill_phone:
+            owner_prof = await hub.call_tool("get_customer_profile", {"identifier": bill_cust_id})
+            owner_cust = owner_prof.get("customer") if owner_prof.get("found") else None
+            if owner_cust and sb._normalize_phone(owner_cust.get("phone", "")) == norm_phone:
+                owns_by_phone = True
+                cust = cust or owner_cust
+        if not (owns_by_id or owns_by_phone):
+            raise HTTPException(403, "You do not have access to this bill")
+
+    if cust:
+        bill.setdefault("customer_name", cust.get("name"))
+        bill.setdefault("customer_phone", cust.get("phone"))
+
+    pdf_bytes = render_bill_pdf(bill)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{clean_id}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.post("/api/inventory/restock", dependencies=[Depends(require_owner)])
