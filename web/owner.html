@@ -164,6 +164,7 @@
     let busy = false;
     let soundOn = true;
     const seenNotifs = new Set();
+    const openBills = new Set();
     const edits = new Map();
 
     function playAlertChime() {
@@ -274,14 +275,15 @@
       }
 
       if (activeTab === 'bills') {
-        byId('billList').innerHTML = state.bills.map(bill =>
-          `<article class="card"><div class="row">
-            <div><h3>${escape(bill.id)}</h3><p class="muted">${escape(bill.customer_name || 'Customer')}</p></div>
+        byId('billList').innerHTML = state.bills.map(bill => {
+          const isOpen = openBills.has(bill.id) ? 'open' : '';
+          return `<article class="card"><div class="row">
+            <div><h3>${escape(bill.id)}</h3><p class="muted">${escape(bill.customer_name || bill.customer_phone || 'Customer')} · ${escape(bill.payment_mode || 'UPI/Cash')}</p></div>
             <strong>${money(bill.total)}</strong>
-          </div><details><summary>View items</summary><ul>${(bill.items_json || []).map(item =>
+          </div><details data-bill="${escape(bill.id)}" ${isOpen}><summary>View items (${(bill.items_json || []).length})</summary><ul>${(bill.items_json || []).map(item =>
             `<li>${escape(item.name)} × ${escape(item.qty)} · ${money(item.line_total ?? item.line_total_paise / 100)}</li>`
-          ).join('')}</ul></details></article>`
-        ).join('') || '<p class="card">No bills yet.</p>';
+          ).join('')}</ul></details></article>`;
+        }).join('') || '<p class="card">No bills yet.</p>';
       }
 
       if (activeTab === 'suppliers') {
@@ -328,6 +330,14 @@
         item.setAttribute('aria-current', String(item.dataset.tab === activeTab)));
       render();
     }));
+
+    byId('billList').addEventListener('toggle', event => {
+      const det = event.target;
+      if (det && det.dataset && det.dataset.bill) {
+        if (det.open) openBills.add(det.dataset.bill);
+        else openBills.delete(det.dataset.bill);
+      }
+    }, true);
 
     byId('stockSearch').addEventListener('input', render);
     byId('lowOnly').addEventListener('change', render);
