@@ -490,10 +490,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       document.getElementById('loginOverlay').classList.add('hidden');
       latestQuote = null;
       awaitingConf = false;
-      await refreshCustomer();
-      const name = document.getElementById('userBadge').textContent.split(' • ')[0];
-      document.getElementById('chatMessages').innerHTML =
-        `<div class="msg bot">Namaste ${name}! 🙏 Sharma Kirana Store mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
+      await refreshCustomer(true);
       document.getElementById('msgInput').focus();
     }
 
@@ -695,7 +692,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       box.innerHTML = `${rows}<div class="cart-total"><span>Total</span><span>₹${latestQuote.total}</span></div>${actions}`;
     }
 
-    async function refreshCustomer() {
+    async function refreshCustomer(restoreChat = false) {
       if (!activePhone) return;
       const res = await fetch(`/api/state?customer=${encodeURIComponent(activePhone)}`);
       const state = await res.json();
@@ -704,6 +701,17 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const udhaar = cust ? (cust.udhaar_balance || 0) : 0;
       document.getElementById('userBadge').textContent = `${displayName} • ${activePhone}`;
       document.getElementById('udhaarBadge').textContent = `📒 Udhaar: ₹${udhaar}`;
+
+      if (restoreChat) {
+        const box = document.getElementById('chatMessages');
+        const hist = state.chat_history || [];
+        if (hist.length) {
+          box.innerHTML = '';
+          hist.forEach(m => addMsg(m.message, m.role));
+        } else {
+          box.innerHTML = `<div class="msg bot">Namaste ${displayName}! 🙏 Sharma Kirana Store mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
+        }
+      }
 
       renderCart();
 
@@ -718,7 +726,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         </div>`).join('') || 'No items available.';
 
       const custId = cust?.id;
-      const bills = (state.bills || []).filter(b => b.customer_id === custId);
+      const bills = (state.bills || []).filter(b => b.customer_id === custId || b.customer_phone === activePhone);
       document.getElementById('myBills').innerHTML = bills.length
         ? bills.slice(0, 4).map(b => `
             <div style="margin-bottom:8px;">
@@ -733,7 +741,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
 
     if (activePhone) {
       document.getElementById('loginOverlay').classList.add('hidden');
-      refreshCustomer();
+      refreshCustomer(true);
     }
   </script>
 </body>

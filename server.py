@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from agent.kirana_agent import KiranaAgent
 from agent.mcp_hub import MCPHub
+from db import supabase_sync as sb
 from db.store_db import get_connection, init_db, row_to_dict
 from whatsapp import whatsapp_router
 
@@ -166,14 +167,23 @@ async def owner_dashboard() -> str:
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict:
     await _ensure_ready()
+    await sb.save_chat_message(req.customer, "user", req.message)
     res = await agent.handle_message(req.customer, req.message)
+    await sb.save_chat_message(req.customer, "bot", res.get("reply", ""))
+    cust = res.get("customer")
+    if cust:
+        await sb.upsert_customer(
+            cust.get("phone", req.customer),
+            cust.get("name", req.customer),
+            int(cust.get("udhaar_balance_paise") or 0),
+        )
     trace = res.get("mcp_trace", [])
     if trace:
         recent_mcp_traces[:0] = list(reversed(trace))
         del recent_mcp_traces[40:]
     bill = res.get("bill")
     if bill and not bill.get("idempotent_replay"):
-        _push_notification(
+        notif = _push_notification(
             kind="new_order",
             title=f"NEW ORDER {bill.get('bill_id')}",
             message=f"{bill.get('customer_name', req.customer)} placed an order for ₹{bill.get('total')}",
@@ -182,6 +192,8 @@ async def chat(req: ChatRequest) -> dict:
             customer_name=bill.get("customer_name", req.customer),
             payment_status="Pending Payment",
         )
+        await sb.upsert_bill(bill, req.customer)
+        await sb.save_notification(notif)
     return res
 
 
@@ -203,17 +215,44 @@ async def get_state(customer: str = "9876543210") -> dict:
             {"customer_id": prof["customer"]["id"], "limit": 10},
         )
 
+    sb_notifs = await sb.fetch_notifications()
+    sb_customers = await sb.fetch_all_customers()
+    sb_bills = await sb.fetch_bills(20)
+    chat_history = await sb.fetch_chat_history(customer)
+
+    local_notifs = _list_notifications()
+    local_customers = _list_all_customers()
+    local_bills = bills.get("bills", [])
+
+    # Merge Supabase cloud rows with local SQLite rows so both dashboards stay synced
+    seen_bills = {b["id"] for b in sb_bills}
+    merged_bills = sb_bills + [b for b in local_bills if b["id"] not in seen_bills]
+
+    seen_notifs = {n["id"] for n in sb_notifs}
+    merged_notifs = sb_notifs + [n for n in local_notifs if n["id"] not in seen_notifs]
+
+    cust_map = {c["phone"]: c for c in local_customers}
+    for c in sb_customers:
+        cust_map[c["phone"]] = {**cust_map.get(c["phone"], {}), **c}
+    merged_customers = list(cust_map.values())
+
+    active_cust = prof.get("customer")
+    norm_phone = "".join(ch for ch in customer if ch.isdigit())[-10:] or customer
+    if norm_phone in cust_map:
+        active_cust = {**(active_cust or {}), **cust_map[norm_phone]}
+
     return {
         "mcp_servers": ["inventory", "billing", "customer_memory", "supplier"],
         "mcp_tools": hub.tools_metadata,
         "recent_mcp_traces": recent_mcp_traces,
-        "notifications": _list_notifications(),
-        "all_customers": _list_all_customers(),
+        "notifications": merged_notifs,
+        "all_customers": merged_customers,
+        "chat_history": chat_history,
         "inventory": inv.get("products", []),
         "low_stock": low.get("low_stock_products", []),
-        "bills": bills.get("bills", []),
+        "bills": merged_bills,
         "drafts": drafts.get("drafts", []),
-        "customer": prof.get("customer"),
+        "customer": active_cust,
         "customer_history": history.get("purchases", []),
         "customer_behavior": insights.get("behavior", []),
         "customer_suggestions": insights.get("suggestions", []),
@@ -310,7 +349,7 @@ async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
         recent_mcp_traces[:0] = trace
         del recent_mcp_traces[40:]
     if res.get("success") and not res.get("already_settled"):
-        _push_notification(
+        notif = _push_notification(
             kind="payment_received",
             title=f"PAYMENT RECEIVED • {req.bill_id}",
             message=f"₹{res.get('total')} paid via UPI QR",
@@ -318,6 +357,12 @@ async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
             amount=res.get("total"),
             payment_status="Paid (UPI QR)",
         )
+        await sb.save_notification(notif)
+        bill_res = await hub.call_tool("get_bill", {"bill_id": req.bill_id})
+        if bill_res.get("found"):
+            b = bill_res["bill"]
+            b["bill_id"] = b["id"]
+            await sb.upsert_bill(b, b.get("customer_id", ""))
     return res
 
 
@@ -339,7 +384,7 @@ async def pay_via_udhaar(req: PaymentOrderRequest) -> dict:
         recent_mcp_traces[:0] = trace
         del recent_mcp_traces[40:]
     if res.get("success") and not res.get("already_settled"):
-        _push_notification(
+        notif = _push_notification(
             kind="udhaar_added",
             title=f"UDHAAR RECORDED • {req.bill_id}",
             message=f"₹{res.get('total')} added to shop Udhaar (New balance: ₹{res.get('udhaar_balance')})",
@@ -347,6 +392,16 @@ async def pay_via_udhaar(req: PaymentOrderRequest) -> dict:
             amount=res.get("total"),
             payment_status="Udhaar",
         )
+        await sb.save_notification(notif)
+        bill_res = await hub.call_tool("get_bill", {"bill_id": req.bill_id})
+        if bill_res.get("found"):
+            b = bill_res["bill"]
+            b["bill_id"] = b["id"]
+            await sb.upsert_bill(b, b.get("customer_id", ""))
+            prof = await hub.call_tool("get_customer_profile", {"identifier": b.get("customer_id", "")})
+            if prof.get("found"):
+                c = prof["customer"]
+                await sb.upsert_customer(c["phone"], c["name"], int(res.get("udhaar_balance_paise") or 0))
     return res
 
 
@@ -356,6 +411,7 @@ async def clear_notifications() -> dict:
     conn.execute("DELETE FROM owner_notifications")
     conn.commit()
     conn.close()
+    await sb.clear_notifications()
     return {"cleared": True}
 
 
@@ -366,5 +422,5 @@ async def reset_demo() -> dict:
         agent.pending_orders.clear()
         agent.pending_recall.clear()
         recent_mcp_traces.clear()
-        owner_notifications.clear()
+        await sb.reset_cloud_demo()
         return {"reset": True}
