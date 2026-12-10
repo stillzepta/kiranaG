@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-import time
-import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs
 from xml.sax.saxutils import escape as xml_escape
@@ -40,50 +39,6 @@ hub = MCPHub()
 agent = KiranaAgent(hub)
 demo_lock = asyncio.Lock()
 recent_mcp_traces: list[dict] = []
-owner_notifications: list[dict] = []
-
-
-def _push_notification(
-    kind: str,
-    title: str,
-    message: str,
-    bill_id: str | None = None,
-    amount: float | None = None,
-    customer_name: str | None = None,
-    payment_status: str | None = None,
-) -> dict:
-    notif = {
-        "id": f"notif-{uuid.uuid4().hex[:8]}",
-        "kind": kind,
-        "title": title,
-        "message": message,
-        "bill_id": bill_id,
-        "amount": amount,
-        "customer_name": customer_name,
-        "payment_status": payment_status,
-        "created_at": time.time(),
-    }
-    conn = get_connection()
-    conn.execute(
-        """INSERT INTO owner_notifications
-        (id, kind, title, message, bill_id, amount, customer_name, payment_status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (
-            notif["id"],
-            notif["kind"],
-            notif["title"],
-            notif["message"],
-            notif["bill_id"],
-            notif["amount"],
-            notif["customer_name"],
-            notif["payment_status"],
-            notif["created_at"],
-        ),
-    )
-    conn.commit()
-    conn.close()
-    return notif
-
 
 def _list_notifications(limit: int = 30) -> list[dict]:
     conn = get_connection()
@@ -148,6 +103,8 @@ async def health() -> dict:
         "mcp_connected": hub.connected,
         "mcp_servers": list(hub.sessions.keys()),
         "mcp_tools_count": len(hub.tools_metadata),
+        "ai_enabled": agent.deepseek.enabled,
+        "ai_provider": agent.deepseek.provider,
         "twilio_configured": bool(os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN")),
         "demo_customer": os.environ.get("DEMO_CUSTOMER", ""),
     }
@@ -183,17 +140,9 @@ async def chat(req: ChatRequest) -> dict:
         del recent_mcp_traces[40:]
     bill = res.get("bill")
     if bill and not bill.get("idempotent_replay"):
-        notif = _push_notification(
-            kind="new_order",
-            title=f"NEW ORDER {bill.get('bill_id')}",
-            message=f"{bill.get('customer_name', req.customer)} placed an order for ₹{bill.get('total')}",
-            bill_id=bill.get("bill_id"),
-            amount=bill.get("total"),
-            customer_name=bill.get("customer_name", req.customer),
-            payment_status="Pending Payment",
-        )
-        await sb.upsert_bill(bill, req.customer)
-        await sb.save_notification(notif)
+        await sb.upsert_bill(bill, (cust or {}).get("phone", req.customer))
+        if bill.get("notification"):
+            await sb.save_notification(bill["notification"])
     return res
 
 
@@ -207,6 +156,7 @@ async def get_state(customer: str = "9876543210") -> dict:
     prof = await hub.call_tool("get_customer_profile", {"identifier": customer})
 
     history = {"purchases": []}
+    customer_bills = []
     insights = {"behavior": [], "suggestions": []}
     if prof.get("found"):
         insights = await hub.call_tool("get_customer_suggestions", {"customer_id": prof["customer"]["id"]})
@@ -214,6 +164,11 @@ async def get_state(customer: str = "9876543210") -> dict:
             "get_purchase_history",
             {"customer_id": prof["customer"]["id"], "limit": 10},
         )
+
+        ledger = await hub.call_tool(
+            "list_recent_bills", {"customer_id": prof["customer"]["id"], "limit": 30}
+        )
+        customer_bills = ledger.get("bills", [])
 
     sb_notifs = await sb.fetch_notifications()
     sb_customers = await sb.fetch_all_customers()
@@ -224,12 +179,22 @@ async def get_state(customer: str = "9876543210") -> dict:
     local_customers = _list_all_customers()
     local_bills = bills.get("bills", [])
 
-    # Merge Supabase cloud rows with local SQLite rows so both dashboards stay synced
-    seen_bills = {b["id"] for b in sb_bills}
-    merged_bills = sb_bills + [b for b in local_bills if b["id"] not in seen_bills]
+    bills_by_id = {bill["id"]: bill for bill in sb_bills}
+    bills_by_id.update({bill["id"]: bill for bill in local_bills})
+    merged_bills = sorted(bills_by_id.values(), key=lambda bill: bill.get("created_at") or "", reverse=True)
 
-    seen_notifs = {n["id"] for n in sb_notifs}
-    merged_notifs = sb_notifs + [n for n in local_notifs if n["id"] not in seen_notifs]
+    notifications_by_id = {note["id"]: note for note in sb_notifs}
+    notifications_by_id.update({note["id"]: note for note in local_notifs})
+
+    def event_time(note: dict) -> float:
+        value = note["created_at"]
+        if isinstance(value, str):
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        return float(value)
+
+    merged_notifs = sorted(notifications_by_id.values(), key=event_time, reverse=True)
+    for note in merged_notifs:
+        note["bill"] = bills_by_id.get(note.get("bill_id"))
 
     cust_map = {c["phone"]: c for c in local_customers}
     for c in sb_customers:
@@ -240,6 +205,12 @@ async def get_state(customer: str = "9876543210") -> dict:
     norm_phone = "".join(ch for ch in customer if ch.isdigit())[-10:] or customer
     if norm_phone in cust_map:
         active_cust = {**(active_cust or {}), **cust_map[norm_phone]}
+
+    ledger_by_id = {
+        bill["id"]: bill for bill in sb_bills
+        if active_cust and bill.get("customer_phone") == active_cust.get("phone")
+    }
+    ledger_by_id.update({bill["id"]: bill for bill in customer_bills})
 
     return {
         "mcp_servers": ["inventory", "billing", "customer_memory", "supplier"],
@@ -254,6 +225,7 @@ async def get_state(customer: str = "9876543210") -> dict:
         "drafts": drafts.get("drafts", []),
         "customer": active_cust,
         "customer_history": history.get("purchases", []),
+        "customer_bills": sorted(ledger_by_id.values(), key=lambda bill: bill.get("created_at") or "", reverse=True),
         "customer_behavior": insights.get("behavior", []),
         "customer_suggestions": insights.get("suggestions", []),
     }
@@ -339,7 +311,7 @@ async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
         "set_bill_payment",
         {
             "bill_id": req.bill_id,
-            "payment_mode": "UPI QR (Paid)",
+            "payment_mode": "UPI QR (Manually recorded)",
             "status": "paid",
             "add_to_udhaar": False,
         },
@@ -349,20 +321,18 @@ async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
         recent_mcp_traces[:0] = trace
         del recent_mcp_traces[40:]
     if res.get("success") and not res.get("already_settled"):
-        notif = _push_notification(
-            kind="payment_received",
-            title=f"PAYMENT RECEIVED • {req.bill_id}",
-            message=f"₹{res.get('total')} paid via UPI QR",
-            bill_id=req.bill_id,
-            amount=res.get("total"),
-            payment_status="Paid (UPI QR)",
-        )
-        await sb.save_notification(notif)
+        if res.get("notification"):
+            await sb.save_notification(res["notification"])
         bill_res = await hub.call_tool("get_bill", {"bill_id": req.bill_id})
         if bill_res.get("found"):
             b = bill_res["bill"]
             b["bill_id"] = b["id"]
-            await sb.upsert_bill(b, b.get("customer_id", ""))
+            b["items"] = b["items_json"]
+            profile = await hub.call_tool("get_customer_profile", {"identifier": b["customer_id"]})
+            if profile.get("found"):
+                c = profile["customer"]
+                b["customer_name"] = c["name"]
+                await sb.upsert_bill(b, c["phone"])
     return res
 
 
@@ -384,23 +354,18 @@ async def pay_via_udhaar(req: PaymentOrderRequest) -> dict:
         recent_mcp_traces[:0] = trace
         del recent_mcp_traces[40:]
     if res.get("success") and not res.get("already_settled"):
-        notif = _push_notification(
-            kind="udhaar_added",
-            title=f"UDHAAR RECORDED • {req.bill_id}",
-            message=f"₹{res.get('total')} added to shop Udhaar (New balance: ₹{res.get('udhaar_balance')})",
-            bill_id=req.bill_id,
-            amount=res.get("total"),
-            payment_status="Udhaar",
-        )
-        await sb.save_notification(notif)
+        if res.get("notification"):
+            await sb.save_notification(res["notification"])
         bill_res = await hub.call_tool("get_bill", {"bill_id": req.bill_id})
         if bill_res.get("found"):
             b = bill_res["bill"]
             b["bill_id"] = b["id"]
-            await sb.upsert_bill(b, b.get("customer_id", ""))
-            prof = await hub.call_tool("get_customer_profile", {"identifier": b.get("customer_id", "")})
-            if prof.get("found"):
-                c = prof["customer"]
+            b["items"] = b["items_json"]
+            profile = await hub.call_tool("get_customer_profile", {"identifier": b["customer_id"]})
+            if profile.get("found"):
+                c = profile["customer"]
+                b["customer_name"] = c["name"]
+                await sb.upsert_bill(b, c["phone"])
                 await sb.upsert_customer(c["phone"], c["name"], int(res.get("udhaar_balance_paise") or 0))
     return res
 

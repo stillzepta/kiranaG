@@ -83,11 +83,29 @@ class KiranaAgent:
             suggestions=(await self.hub.call_tool("get_customer_suggestions",{"customer_id":cid},trace=trace)).get("suggestions",[])
             return {"reply":"Aapke in-stock past-order suggestions: "+", ".join(s["name"] for s in suggestions) if suggestions else "Abhi koi suggestion nahi hai.","suggestions":suggestions,"customer":customer,"mcp_trace":trace}
         parsed=parse_message(message)
-        if self.deepseek.enabled and parsed.intent=="unknown":
-            ai=await self.deepseek.parse_order(message)
-            if ai and ai.get("intent")=="order":
-                parsed.items=[ParsedItem(raw=i.get("raw",i.get("query","")),query=i.get("query",""),quantity=int(i.get("quantity",1)),is_memory_ref=bool(i.get("is_memory_ref"))) for i in ai.get("items",[])]
-                parsed.intent="order"
+        if self.deepseek.enabled:
+            inv_names = [p["name"] for p in (await self.hub.call_tool("list_inventory", {}, trace=trace)).get("products", [])]
+            ai = await self.deepseek.parse_order(message, catalog_names=inv_names)
+            if ai:
+                ai_intent = ai.get("intent", "")
+                if ai_intent == "chitchat" and ai.get("reply"):
+                    return {"reply": ai["reply"], "customer": customer, "mcp_trace": trace}
+                if ai_intent == "cancel":
+                    self._clear_cart(cid)
+                    return {"reply": "Order cancel kar diya. Kya order karna hai?", "customer": customer, "cart_cancelled": True, "mcp_trace": trace}
+                if ai_intent == "confirm" and cart:
+                    return await self._checkout(customer, nick, cart, trace)
+                if ai_intent in ("order", "availability_check") and ai.get("items"):
+                    parsed.items = [
+                        ParsedItem(
+                            raw=i.get("raw", i.get("query", "")),
+                            query=i.get("query", ""),
+                            quantity=max(1, int(i.get("quantity", 1))),
+                            is_memory_ref=bool(i.get("is_memory_ref")),
+                        )
+                        for i in ai["items"]
+                    ]
+                    parsed.intent = ai_intent
         if parsed.intent == "availability_check":
             return await self._handle_availability(customer, nick, parsed.items, trace)
         if parsed.intent!="order": return {"reply":f"Maaf kijiye {nick}, item aur quantity bataiye.","customer":customer,"mcp_trace":trace}
