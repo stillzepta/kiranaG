@@ -480,28 +480,33 @@ async def review_udhaar_payment(
     return result
 
 
+DELIVERY_FEE_PAISE = 3000
+
+
 class PaymentOrderRequest(BaseModel):
     bill_id: str
     fulfillment: str = "pickup"
 
 
-@app.post("/api/payments/upi")
-async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
+async def _settle_bill_payment(
+    bill_id: str,
+    payment_mode: str,
+    status: str,
+    add_to_udhaar: bool,
+    allow_udhaar_payment: bool = True,
+    delivery_fee_paise: int = 0,
+) -> dict:
     await _ensure_ready()
     trace: list[dict] = []
-    mode_label = (
-        "Home Delivery • UPI QR (Manually recorded)"
-        if req.fulfillment == "delivery"
-        else "UPI QR (Manually recorded)"
-    )
     res = await hub.call_tool(
         "set_bill_payment",
         {
-            "bill_id": req.bill_id,
-            "payment_mode": mode_label,
-            "status": "paid",
-            "add_to_udhaar": False,
-            "allow_udhaar_payment": False,
+            "bill_id": bill_id,
+            "payment_mode": payment_mode,
+            "status": status,
+            "add_to_udhaar": add_to_udhaar,
+            "allow_udhaar_payment": allow_udhaar_payment,
+            "delivery_fee_paise": delivery_fee_paise,
         },
         trace=trace,
     )
@@ -511,74 +516,7 @@ async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
     if res.get("success") and not res.get("already_settled"):
         if res.get("notification"):
             await sb.save_notification(res["notification"])
-        bill_res = await hub.call_tool("get_bill", {"bill_id": req.bill_id})
-        if bill_res.get("found"):
-            b = bill_res["bill"]
-            b["bill_id"] = b["id"]
-            b["items"] = b["items_json"]
-            profile = await hub.call_tool("get_customer_profile", {"identifier": b["customer_id"]})
-            if profile.get("found"):
-                c = profile["customer"]
-                b["customer_name"] = c["name"]
-                await sb.upsert_bill(b, c["phone"])
-                await sb.upsert_customer(c["phone"], c["name"], res["udhaar_balance_paise"])
-    return res
-
-
-@app.post("/api/orders/takeaway")
-async def mark_takeaway(req: PaymentOrderRequest) -> dict:
-    await _ensure_ready()
-    trace: list[dict] = []
-    res = await hub.call_tool(
-        "set_bill_payment",
-        {
-            "bill_id": req.bill_id,
-            "payment_mode": "Take Away (Pack Order)",
-            "status": "takeaway_packing",
-            "add_to_udhaar": False,
-        },
-        trace=trace,
-    )
-    if trace:
-        recent_mcp_traces[:0] = trace
-        del recent_mcp_traces[40:]
-    if res.get("success") and not res.get("already_settled"):
-        if res.get("notification"):
-            await sb.save_notification(res["notification"])
-        bill_res = await hub.call_tool("get_bill", {"bill_id": req.bill_id})
-        if bill_res.get("found"):
-            b = bill_res["bill"]
-            b["bill_id"] = b["id"]
-            b["items"] = b["items_json"]
-            profile = await hub.call_tool("get_customer_profile", {"identifier": b["customer_id"]})
-            if profile.get("found"):
-                c = profile["customer"]
-                b["customer_name"] = c["name"]
-                await sb.upsert_bill(b, c["phone"])
-    return res
-
-
-@app.post("/api/payments/udhaar")
-async def pay_via_udhaar(req: PaymentOrderRequest) -> dict:
-    await _ensure_ready()
-    trace: list[dict] = []
-    res = await hub.call_tool(
-        "set_bill_payment",
-        {
-            "bill_id": req.bill_id,
-            "payment_mode": "Shop Udhaar (Pay Later)",
-            "status": "udhaar",
-            "add_to_udhaar": True,
-        },
-        trace=trace,
-    )
-    if trace:
-        recent_mcp_traces[:0] = trace
-        del recent_mcp_traces[40:]
-    if res.get("success") and not res.get("already_settled"):
-        if res.get("notification"):
-            await sb.save_notification(res["notification"])
-        bill_res = await hub.call_tool("get_bill", {"bill_id": req.bill_id})
+        bill_res = await hub.call_tool("get_bill", {"bill_id": bill_id})
         if bill_res.get("found"):
             b = bill_res["bill"]
             b["bill_id"] = b["id"]
@@ -590,6 +528,52 @@ async def pay_via_udhaar(req: PaymentOrderRequest) -> dict:
                 await sb.upsert_bill(b, c["phone"])
                 await sb.upsert_customer(c["phone"], c["name"], int(res.get("udhaar_balance_paise") or 0))
     return res
+
+
+@app.post("/api/payments/upi")
+async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
+    is_delivery = req.fulfillment == "delivery"
+    mode_label = (
+        "Home Delivery • UPI QR (Manually recorded)"
+        if is_delivery
+        else "UPI QR (Manually recorded)"
+    )
+    return await _settle_bill_payment(
+        req.bill_id,
+        mode_label,
+        "paid",
+        add_to_udhaar=False,
+        allow_udhaar_payment=False,
+        delivery_fee_paise=DELIVERY_FEE_PAISE if is_delivery else 0,
+    )
+
+
+@app.post("/api/orders/takeaway")
+async def mark_takeaway(req: PaymentOrderRequest) -> dict:
+    return await _settle_bill_payment(
+        req.bill_id,
+        "Take Away (Pack Order)",
+        "takeaway_packing",
+        add_to_udhaar=False,
+        allow_udhaar_payment=False,
+    )
+
+
+@app.post("/api/payments/udhaar")
+async def pay_via_udhaar(req: PaymentOrderRequest) -> dict:
+    is_delivery = req.fulfillment == "delivery"
+    mode_label = (
+        "Home Delivery • Shop Udhaar (Pay Later)"
+        if is_delivery
+        else "Shop Udhaar (Pay Later)"
+    )
+    return await _settle_bill_payment(
+        req.bill_id,
+        mode_label,
+        "udhaar",
+        add_to_udhaar=True,
+        delivery_fee_paise=DELIVERY_FEE_PAISE if is_delivery else 0,
+    )
 
 
 @app.post("/api/notifications/clear")

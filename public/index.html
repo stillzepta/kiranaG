@@ -874,6 +874,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       box.scrollTop = box.scrollHeight;
     }
 
+    const DELIVERY_FEE = 30;
     let pendingQrBill = null;
 
     function billStatusInfo(bill) {
@@ -944,36 +945,58 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       box.scrollTop = box.scrollHeight;
     }
 
-    function updateBillCardStatus(billId, status) {
+    function updateBillCardStatus(billId, status, updatedTotal, updatedItems) {
       const card = document.querySelector(`[data-bill-card="${CSS.escape(billId)}"]`);
       if (!card) return;
       const badge = card.querySelector('.bill-badge');
-      if (!badge) return;
-      const info = billStatusInfo({ status });
-      badge.className = `bill-badge ${info.cls}`;
-      badge.textContent = info.label;
+      if (badge) {
+        const info = billStatusInfo({ status });
+        badge.className = `bill-badge ${info.cls}`;
+        badge.textContent = info.label;
+      }
+      if (Array.isArray(updatedItems) && updatedItems.length) {
+        const itemsEl = card.querySelector('.bill-items');
+        if (itemsEl) {
+          itemsEl.innerHTML = updatedItems.map(i => {
+            const qty = i.qty || i.quantity || 1;
+            const amt = i.line_total ?? ((i.line_total_paise || 0) / 100);
+            return `<div class="bill-item-line"><span>${escHtml(i.name)} × ${qty}</span><strong>₹${amt}</strong></div>`;
+          }).join('');
+        }
+      }
+      if (updatedTotal !== undefined && updatedTotal !== null) {
+        const totalEl = card.querySelector('.bill-card-total');
+        if (totalEl) {
+          totalEl.innerHTML = `<span>Total</span><span>₹${updatedTotal}</span>`;
+        }
+      }
     }
 
     function addPaymentOptions(bill) {
       const box = document.getElementById('chatMessages');
-      addMsg(`Aapka bill ${bill.bill_id} (₹${bill.total}) ban gaya hai! 🚚 Delivery chahiye ya 🛍️ Take Away?`, 'bot');
+      addMsg(`Aapka bill ${bill.bill_id} (₹${bill.total}) ban gaya hai! 🚚 Delivery (+₹${DELIVERY_FEE}) chahiye ya 🛍️ Take Away?`, 'bot');
       const wrap = document.createElement('div');
       wrap.className = 'option-cards';
       wrap.innerHTML = `
         <button type="button" class="btn-add-cart" style="padding:9px 14px;">Take Away</button>
-        <button type="button" class="btn-rzp">Deliver Now</button>
+        <button type="button" class="btn-rzp">Deliver Now (+₹${DELIVERY_FEE})</button>
       `;
       const [takeaway, delivery] = wrap.querySelectorAll('button');
       takeaway.onclick = () => showPayment('takeaway');
       delivery.onclick = () => showPayment('delivery');
 
       function showPayment(fulfillment) {
+        const fee = fulfillment === 'delivery' ? DELIVERY_FEE : 0;
+        const payableTotal = Number(bill.total || 0) + fee;
+        if (fee > 0) {
+          addMsg(`🚚 Home delivery charge ₹${fee} add hoga. Total payable: ₹${payableTotal}`, 'bot');
+        }
         wrap.innerHTML = `
-          <button type="button" class="btn-rzp">Pay online</button>
-          <button type="button" class="btn-udhaar">Add to Udhaar</button>
+          <button type="button" class="btn-rzp">Pay online (₹${payableTotal})</button>
+          <button type="button" class="btn-udhaar">Add to Udhaar (₹${payableTotal})</button>
         `;
         const [online, udhaar] = wrap.querySelectorAll('button');
-        online.onclick = () => showQrPayment(bill, wrap, fulfillment);
+        online.onclick = () => showQrPayment(bill, wrap, fulfillment, payableTotal);
         udhaar.onclick = () => payWithUdhaar(bill.bill_id, wrap, fulfillment);
         online.focus();
       }
@@ -982,11 +1005,13 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       box.scrollTop = box.scrollHeight;
     }
 
-    function showQrPayment(bill, wrap, fulfillment = 'delivery') {
+    function showQrPayment(bill, wrap, fulfillment = 'delivery', payableTotal = null) {
+      const fee = fulfillment === 'delivery' ? DELIVERY_FEE : 0;
+      const amount = payableTotal ?? (Number(bill.total || 0) + fee);
       pendingQrBill = { bill, wrap, fulfillment };
-      const upiUri = `upi://pay?pa=sharmakirana@upi&pn=Sharma%20Kirana%20Store&am=${bill.total}&cu=INR&tn=${encodeURIComponent(bill.bill_id)}`;
-      document.getElementById('qrOrderMeta').textContent = `${fulfillment === 'delivery' ? '🚚 Home Delivery' : 'Pickup'} • ${bill.bill_id}`;
-      document.getElementById('qrAmountText').textContent = `₹${bill.total}`;
+      const upiUri = `upi://pay?pa=sharmakirana@upi&pn=Sharma%20Kirana%20Store&am=${amount}&cu=INR&tn=${encodeURIComponent(bill.bill_id)}`;
+      document.getElementById('qrOrderMeta').textContent = `${fulfillment === 'delivery' ? `🚚 Home Delivery (+₹${DELIVERY_FEE})` : 'Pickup'} • ${bill.bill_id}`;
+      document.getElementById('qrAmountText').textContent = `₹${amount}`;
       document.getElementById('qrImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=${encodeURIComponent(upiUri)}`;
       document.getElementById('qrModal').classList.remove('hidden');
     }
@@ -1008,9 +1033,9 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const data = await res.json();
       if (data.success) {
         if (wrap) wrap.remove();
-        updateBillCardStatus(data.bill_id, 'paid');
+        updateBillCardStatus(data.bill_id, 'paid', data.total, data.items);
         const msg = fulfillment === 'delivery'
-          ? `✅ Payment received! ${data.bill_id} (₹${data.total}) paid ho gaya hai — hum aapka order abhi deliver karne bhej rahe hain! 🚚`
+          ? `✅ Payment received! ${data.bill_id} (₹${data.total}, incl. ₹${DELIVERY_FEE} delivery) paid ho gaya hai — hum aapka order abhi deliver karne bhej rahe hain! 🚚`
           : `✅ Payment received! ${data.bill_id} (₹${data.total}) UPI QR se paid ho gaya hai.`;
         addMsg(msg, 'bot');
         await refreshCustomer();
@@ -1026,8 +1051,11 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const data = await res.json();
       if (data.success) {
         if (wrap) wrap.remove();
-        updateBillCardStatus(billId, 'udhaar');
-        addMsg(`📒 Done! ₹${data.total} aapke Shop Udhaar mein add ho gaya hai. Total Udhaar: ₹${data.udhaar_balance}`, 'bot');
+        updateBillCardStatus(billId, 'udhaar', data.total, data.items);
+        const msg = fulfillment === 'delivery'
+          ? `📒 Done! ₹${data.total} (incl. ₹${DELIVERY_FEE} delivery) aapke Shop Udhaar mein add ho gaya hai — order delivery ke liye nikal raha hai! 🚚 Total Udhaar: ₹${data.udhaar_balance}`
+          : `📒 Done! ₹${data.total} aapke Shop Udhaar mein add ho gaya hai. Total Udhaar: ₹${data.udhaar_balance}`;
+        addMsg(msg, 'bot');
         await refreshCustomer();
       }
     }

@@ -279,10 +279,13 @@ def set_bill_payment(
     status: str = "paid",
     add_to_udhaar: bool = False,
     allow_udhaar_payment: bool = True,
+    delivery_fee_paise: int = 0,
 ) -> dict:
     """Record a manual payment or move an unpaid invoice to the customer's Udhaar."""
     if status not in ("paid", "udhaar", "takeaway_packing") or add_to_udhaar != (status == "udhaar"):
         return {"success": False, "error": "Invalid payment status"}
+    if isinstance(delivery_fee_paise, bool) or not isinstance(delivery_fee_paise, int) or delivery_fee_paise < 0:
+        return {"success": False, "error": "Invalid delivery fee"}
     init_db()
     conn = get_connection()
     conn.execute("BEGIN IMMEDIATE")
@@ -295,11 +298,28 @@ def set_bill_payment(
 
         b = row_to_dict(bill)
         cust_id = b["customer_id"]
-        total_paise = int(b.get("total_paise") or round(float(b.get("total", 0)) * 100))
+        raw_items = list(b.get("items_json") or [])
+        base_items = [item for item in raw_items if item.get("product_id") != "delivery_fee"]
+        existing_fee_paise = sum(
+            int(item.get("line_total_paise") or round(float(item.get("line_total") or 0) * 100))
+            for item in raw_items
+            if item.get("product_id") == "delivery_fee"
+        )
+        old_total_paise = int(b.get("total_paise") or round(float(b.get("total", 0)) * 100))
+        subtotal_paise = int(
+            b.get("subtotal_paise")
+            or sum(
+                int(item.get("line_total_paise") or round(float(item.get("line_total") or 0) * 100))
+                for item in base_items
+            )
+        )
+        discount_paise = int(b.get("discount_paise") or 0)
 
-        # Idempotent if already settled with same status
-        if b.get("status") == status and (
-            status in ("paid", "udhaar") or b["payment_mode"] == payment_mode
+        # Idempotent if already settled with same status and delivery fee
+        if (
+            b.get("status") == status
+            and existing_fee_paise == delivery_fee_paise
+            and (status in ("paid", "udhaar") or b["payment_mode"] == payment_mode)
         ):
             cust = conn.execute("SELECT name, udhaar_balance_paise FROM customers WHERE id = ?", (cust_id,)).fetchone()
             udhaar_paise = int(cust["udhaar_balance_paise"]) if cust else 0
@@ -310,6 +330,10 @@ def set_bill_payment(
                 "bill_id": bill_id,
                 "status": status,
                 "payment_mode": b["payment_mode"],
+                "total_paise": old_total_paise,
+                "total": round(old_total_paise / 100.0, 2),
+                "delivery_fee_paise": existing_fee_paise,
+                "delivery_fee": round(existing_fee_paise / 100.0, 2),
                 "udhaar_balance_paise": udhaar_paise,
                 "udhaar_balance": round(udhaar_paise / 100.0, 2),
                 "already_settled": True,
@@ -326,13 +350,46 @@ def set_bill_payment(
         if b.get("status") == "udhaar":
             conn.execute(
                 """UPDATE customers SET udhaar_balance_paise = MAX(0, udhaar_balance_paise - ?)
-                   WHERE id = ?""", (total_paise, cust_id)
+                   WHERE id = ?""", (old_total_paise, cust_id)
             )
 
-        conn.execute(
-            "UPDATE bills SET payment_mode = ?, status = ? WHERE id = ?",
-            (payment_mode, status, bill_id),
+        items = list(base_items)
+        if delivery_fee_paise > 0:
+            items.append(
+                {
+                    "product_id": "delivery_fee",
+                    "name": "Home Delivery Charge",
+                    "qty": 1,
+                    "unit": "order",
+                    "unit_price_paise": delivery_fee_paise,
+                    "line_total_paise": delivery_fee_paise,
+                    "unit_price": round(delivery_fee_paise / 100.0, 2),
+                    "line_total": round(delivery_fee_paise / 100.0, 2),
+                }
+            )
+        total_paise = max(0, subtotal_paise - discount_paise + delivery_fee_paise)
+
+        cust = conn.execute("SELECT name, udhaar_balance_paise FROM customers WHERE id = ?", (cust_id,)).fetchone()
+        receipt_text = _build_receipt(
+            bill_id,
+            cust["name"] if cust else cust_id,
+            items,
+            subtotal_paise,
+            discount_paise,
+            total_paise,
+            payment_mode,
         )
+        bill_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bills)").fetchall()}
+        if "total" in bill_cols:
+            conn.execute(
+                "UPDATE bills SET items_json = ?, total = ?, total_paise = ?, payment_mode = ?, status = ?, receipt_text = ? WHERE id = ?",
+                (json.dumps(items), total_paise / 100.0, total_paise, payment_mode, status, receipt_text, bill_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE bills SET items_json = ?, total_paise = ?, payment_mode = ?, status = ?, receipt_text = ? WHERE id = ?",
+                (json.dumps(items), total_paise, payment_mode, status, receipt_text, bill_id),
+            )
 
         if add_to_udhaar:
             conn.execute(
@@ -361,6 +418,9 @@ def set_bill_payment(
             "bill_id": bill_id,
             "customer_id": cust_id,
             "notification": notification,
+            "items": items,
+            "delivery_fee_paise": delivery_fee_paise,
+            "delivery_fee": round(delivery_fee_paise / 100.0, 2),
             "total_paise": total_paise,
             "total": round(total_paise / 100.0, 2),
             "payment_mode": payment_mode,

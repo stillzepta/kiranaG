@@ -198,16 +198,38 @@ def render_bill_pdf(bill: dict[str, Any]) -> bytes:
             y -= row_h
 
     # Totals box
+    delivery_val = sum(
+        float(
+            item.get("line_total")
+            if item.get("line_total") is not None
+            else (int(item.get("line_total_paise") or 0) / 100.0)
+        )
+        for item in items
+        if item.get("product_id") == "delivery_fee"
+    )
     y -= 10
-    box_y = max(110.0, y - 62)
-    rect(330, box_y, 225, 68, fill=(0.96, 0.98, 0.97), stroke=(0.74, 0.85, 0.80))
-    text(344, box_y + 46, "Subtotal:", size=9, rgb=(0.35, 0.40, 0.46))
-    text(486, box_y + 46, _money(subtotal_val), size=9)
-    text(344, box_y + 30, "Discount:", size=9, rgb=(0.35, 0.40, 0.46))
-    text(486, box_y + 30, _money(discount_val), size=9)
-    line(342, box_y + 22, 543, box_y + 22, rgb=(0.74, 0.85, 0.80))
-    text(344, box_y + 7, "GRAND TOTAL:", size=11, bold=True, rgb=(0.03, 0.37, 0.33))
-    text(480, box_y + 7, _money(total_val), size=11, bold=True, rgb=(0.03, 0.37, 0.33))
+    if delivery_val > 0:
+        box_y = max(110.0, y - 78)
+        rect(330, box_y, 225, 84, fill=(0.96, 0.98, 0.97), stroke=(0.74, 0.85, 0.80))
+        text(344, box_y + 62, "Subtotal:", size=9, rgb=(0.35, 0.40, 0.46))
+        text(486, box_y + 62, _money(subtotal_val), size=9)
+        text(344, box_y + 46, "Delivery Fee:", size=9, rgb=(0.35, 0.40, 0.46))
+        text(486, box_y + 46, _money(delivery_val), size=9)
+        text(344, box_y + 30, "Discount:", size=9, rgb=(0.35, 0.40, 0.46))
+        text(486, box_y + 30, _money(discount_val), size=9)
+        line(342, box_y + 22, 543, box_y + 22, rgb=(0.74, 0.85, 0.80))
+        text(344, box_y + 7, "GRAND TOTAL:", size=11, bold=True, rgb=(0.03, 0.37, 0.33))
+        text(480, box_y + 7, _money(total_val), size=11, bold=True, rgb=(0.03, 0.37, 0.33))
+    else:
+        box_y = max(110.0, y - 62)
+        rect(330, box_y, 225, 68, fill=(0.96, 0.98, 0.97), stroke=(0.74, 0.85, 0.80))
+        text(344, box_y + 46, "Subtotal:", size=9, rgb=(0.35, 0.40, 0.46))
+        text(486, box_y + 46, _money(subtotal_val), size=9)
+        text(344, box_y + 30, "Discount:", size=9, rgb=(0.35, 0.40, 0.46))
+        text(486, box_y + 30, _money(discount_val), size=9)
+        line(342, box_y + 22, 543, box_y + 22, rgb=(0.74, 0.85, 0.80))
+        text(344, box_y + 7, "GRAND TOTAL:", size=11, bold=True, rgb=(0.03, 0.37, 0.33))
+        text(480, box_y + 7, _money(total_val), size=11, bold=True, rgb=(0.03, 0.37, 0.33))
 
     # Footer
     line(40, 74, 555, 74)
