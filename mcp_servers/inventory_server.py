@@ -30,25 +30,30 @@ def search_product(query: str) -> dict:
         p = row_to_dict(row)
         aliases = [a.lower() for a in (p.get("aliases") or [])]
         name_l = p["name"].lower()
+        name_base = re.sub(r"\s*\([^)]*\)\s*", " ", name_l).strip()
+        q_base = re.sub(r"\s*\([^)]*\)\s*", " ", q).strip()
         brand_l = p["brand"].lower()
         cat_l = p["category"].lower()
 
         score = 0
-        if q == name_l or q in aliases:
+        if q == name_l or q in aliases or (q_base and q_base == name_base):
             score = 100
-        elif any(
-            (len(q) >= 3 and q in a) or re.search(rf"\b{re.escape(a)}\b", q)
-            for a in aliases
-        ):
-            score = 80
-        elif (len(q) >= 3 and (q in name_l or q in brand_l or q in cat_l)) or re.search(rf"\b{re.escape(brand_l)}\b", q):
-            score = 60
         else:
-            q_tokens = set(re.findall(r"[a-z0-9]+", q))
-            text_tokens = set(re.findall(r"[a-z0-9]+", name_l + " " + " ".join(aliases) + " " + cat_l))
-            overlap = q_tokens & text_tokens
-            if overlap and (len(q_tokens) == 1 or len(overlap) == len(q_tokens)):
-                score = 40 + len(overlap) * 10
+            matched_aliases = [
+                a for a in aliases
+                if (len(q) >= 3 and q in a) or re.search(rf"\b{re.escape(a)}\b", q)
+            ]
+            if matched_aliases:
+                best_alias = max(matched_aliases, key=lambda a: (len(a.split()), len(a)))
+                score = 85 if len(best_alias.split()) >= 2 else 80
+            elif (len(q) >= 3 and (q in name_l or q in brand_l or q in cat_l)) or re.search(rf"\b{re.escape(brand_l)}\b", q):
+                score = 60
+            else:
+                q_tokens = set(re.findall(r"[a-z0-9]+", q))
+                text_tokens = set(re.findall(r"[a-z0-9]+", name_l + " " + " ".join(aliases) + " " + cat_l))
+                overlap = q_tokens & text_tokens
+                if overlap and (len(q_tokens) == 1 or len(overlap) == len(q_tokens)):
+                    score = 40 + len(overlap) * 10
 
         if score > 0:
             p["match_score"] = score

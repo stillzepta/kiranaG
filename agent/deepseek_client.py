@@ -5,9 +5,29 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 import httpx
+
+SKILL_PATH = Path(__file__).resolve().parent / "SKILL.md"
+_FALLBACK_SYSTEM_PROMPT = (
+    "You are Kirana Uncle, an Indian kirana store assistant (Hinglish & English). "
+    "Return ONLY valid JSON: "
+    '{"intent":"order|availability_check|confirm|cancel|cart|suggestions|chitchat|unknown",'
+    '"items":[{"raw":str,"query":str,"quantity":int,"is_memory_ref":bool}],"reply":str}. '
+    "Preserve exact store product names when given; normalize typos/Devanagari; never invent prices or stock."
+)
+
+
+def _load_system_prompt() -> str:
+    try:
+        text = SKILL_PATH.read_text(encoding="utf-8").strip()
+        if text:
+            return text
+    except OSError:
+        pass
+    return _FALLBACK_SYSTEM_PROMPT
 
 
 class DeepSeekClient:
@@ -19,6 +39,7 @@ class DeepSeekClient:
         self.base_url = ""
         self.model = ""
         self.timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", os.getenv("DEEPSEEK_TIMEOUT_SECONDS", "12")))
+        self.system_prompt = _load_system_prompt()
         self._configure()
 
     def _configure(self) -> None:
@@ -85,30 +106,15 @@ class DeepSeekClient:
         if not self.enabled:
             return None
         catalog_hint = ", ".join(catalog_names[:20]) if catalog_names else ""
+        system_content = self.system_prompt + (
+            f"\n\nStore catalog: {catalog_hint}" if catalog_hint else ""
+        )
         payload: dict[str, Any] = {
             "model": self.model,
             "temperature": 0,
             "max_tokens": 350,
             "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an NLU parser for an Indian kirana store WhatsApp bot (Hinglish & English). "
-                        "Return ONLY valid JSON (no markdown fences): "
-                        '{"intent": "order"|"availability_check"|"confirm"|"cancel"|"cart"|"suggestions"|"chitchat"|"unknown", '
-                        '"items": [{"raw": str, "query": str, "quantity": int, "is_memory_ref": bool}], '
-                        '"reply": str (only for chitchat, warm 1-2 line Hinglish kirana uncle reply)}. '
-                        "Rules: If user asks 'hai kya', 'available hai', 'milega kya' -> intent='availability_check'. "
-                        "If user wants to buy/add items -> intent='order'. "
-                        "Always normalize query into lowercase English or Romanized Hinglish product words "
-                        "(e.g. maggi, doodh, bread, butter, good day, marie gold, parle g, moms magic, atta, chai, cheeni, coke, biscuit), "
-                        "even if the input is in Hindi Devanagari or misspelled. "
-                        "Fix obvious spelling typos (e.g. 'brirannia'->'britannia') "
-                        "only if it matches a real product; NEVER map unrelated items like 'chocolate' to 'Coca-Cola'. "
-                        "Never invent prices, stock, or totals. "
-                        + (f"Store products: {catalog_hint}" if catalog_hint else "")
-                    ),
-                },
+                {"role": "system", "content": system_content},
                 {"role": "user", "content": text},
             ],
         }
