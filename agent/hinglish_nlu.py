@@ -129,12 +129,49 @@ class ParsedItem:
     product_id: str | None = None
 
 
+# Deterministic recipe book: works even when no AI provider is configured.
+# Ingredient queries prefer names/aliases that exist in the store catalog.
 FALLBACK_RECIPES: dict[str, tuple[str, list[str]]] = {
-    "momo": ("Veg Momo", ["maida", "veggies", "ginger garlic paste", "soy sauce", "cooking oil", "salt"]),
-    "momos": ("Veg Momo", ["maida", "veggies", "ginger garlic paste", "soy sauce", "cooking oil", "salt"]),
+    # Breakfast / South Indian
+    "masala dosa": ("Masala Dosa", ["rice", "urad dal", "salt", "oil", "potato", "onion", "curry leaves"]),
+    "dosa": ("Dosa", ["rice", "urad dal", "salt", "oil", "coconut", "chana dal", "curry leaves"]),
+    "idli": ("Idli", ["rice", "urad dal", "salt", "oil"]),
+    "poha": ("Poha", ["poha", "onion", "tomato", "oil", "salt", "peanuts", "curry leaves"]),
+    "pohe": ("Poha", ["poha", "onion", "tomato", "oil", "salt", "peanuts", "curry leaves"]),
+    "upma": ("Upma", ["rava", "onion", "tomato", "oil", "salt", "curry leaves", "peanuts"]),
+    # North Indian / mains
+    "paneer butter masala": ("Paneer Butter Masala", ["paneer", "butter", "doodh", "onion", "tomato", "ginger garlic paste", "oil", "salt", "garam masala"]),
+    "paneer masala": ("Paneer Butter Masala", ["paneer", "butter", "doodh", "onion", "tomato", "ginger garlic paste", "oil", "salt", "garam masala"]),
+    "paneer": ("Paneer Butter Masala", ["paneer", "butter", "doodh", "onion", "tomato", "ginger garlic paste", "oil", "salt", "garam masala"]),
+    "aloo paratha": ("Aloo Paratha", ["atta", "potato", "oil", "salt", "butter"]),
+    "paratha": ("Aloo Paratha", ["atta", "potato", "oil", "salt", "butter"]),
+    "rajma": ("Rajma", ["rajma", "onion", "tomato", "oil", "salt", "garam masala"]),
+    "chole": ("Chole", ["chole", "onion", "tomato", "oil", "salt", "garam masala"]),
+    "chana masala": ("Chole", ["chole", "onion", "tomato", "oil", "salt", "garam masala"]),
+    "dal fry": ("Dal Fry", ["dal", "onion", "tomato", "oil", "salt", "turmeric", "garam masala"]),
+    "dal": ("Dal Fry", ["dal", "onion", "tomato", "oil", "salt", "turmeric", "garam masala"]),
+    "khichdi": ("Khichdi", ["rice", "dal", "veggies", "oil", "salt", "turmeric"]),
+    "pulao": ("Pulao", ["rice", "veggies", "oil", "salt", "garam masala"]),
+    "fried rice": ("Fried Rice", ["rice", "onion", "tomato", "oil", "salt", "soy sauce", "ginger garlic paste"]),
     "biryani": ("Biryani", ["basmati rice", "biryani masala", "veggies", "dahi", "ginger garlic paste", "cooking oil", "butter", "salt"]),
     "biriyani": ("Biryani", ["basmati rice", "biryani masala", "veggies", "dahi", "ginger garlic paste", "cooking oil", "butter", "salt"]),
+    # Snacks / fast food
+    "momo": ("Veg Momo", ["maida", "veggies", "ginger garlic paste", "soy sauce", "cooking oil", "salt"]),
+    "momos": ("Veg Momo", ["maida", "veggies", "ginger garlic paste", "soy sauce", "cooking oil", "salt"]),
+    "sandwich": ("Veg Sandwich", ["bread", "butter", "onion", "tomato", "salt"]),
+    "omelette": ("Omelette", ["eggs", "onion", "tomato", "oil", "salt"]),
+    "omelet": ("Omelette", ["eggs", "onion", "tomato", "oil", "salt"]),
+    "pasta": ("Pasta", ["pasta", "onion", "tomato", "oil", "salt", "cheese", "garlic"]),
+    "pizza": ("Pizza", ["maida", "onion", "tomato", "oil", "salt", "cheese"]),
+    "burger": ("Burger", ["bread", "potato", "onion", "tomato", "oil", "salt"]),
+    "soup": ("Veg Soup", ["veggies", "salt", "pepper", "cornflour"]),
+    # Drinks / sweets
     "chai": ("Masala Chai", ["chai", "doodh", "cheeni"]),
+    "tea": ("Masala Chai", ["chai", "doodh", "cheeni"]),
+    "coffee": ("Coffee", ["coffee", "doodh", "cheeni"]),
+    "kheer": ("Kheer", ["doodh", "rice", "cheeni", "dry fruits"]),
+    "halwa": ("Halwa", ["atta", "ghee", "cheeni", "dry fruits"]),
+    "cake": ("Cake", ["maida", "cheeni", "butter", "doodh", "eggs"]),
 }
 
 RECIPE_MARKERS = (
@@ -142,16 +179,76 @@ RECIPE_MARKERS = (
     "wanna make",
     "like to make",
     "how to make",
+    "how do i make",
+    "want to cook",
+    "wanna cook",
+    "how to cook",
+    "how do i cook",
+    "make a",
+    "make some",
+    "make me",
+    "making",
+    "cook",
+    "cooking",
     "banana hai",
     "banani hai",
     "banane ke liye",
     "banane ka",
+    "kaise banaye",
+    "kaise banate",
+    "kaise banaiye",
+    "kaise banaen",
     "recipe",
+    "recipe for",
     "ingredients for",
     "ingredients to make",
+    "ingredients of",
     "kya kya lagega",
     "kya saman chahiye",
 )
+
+# Only these clearly ask for a recipe. Ambiguous phrases like "2 maggi banana hai"
+# are treated as orders when the dish is not in the built-in recipe book.
+STRONG_RECIPE_MARKERS = (
+    "want to make",
+    "wanna make",
+    "like to make",
+    "how to make",
+    "how do i make",
+    "want to cook",
+    "wanna cook",
+    "how to cook",
+    "how do i cook",
+    "make a",
+    "make some",
+    "make me",
+    "kaise banaye",
+    "kaise banate",
+    "kaise banaiye",
+    "kaise banaen",
+    "recipe",
+    "recipe for",
+    "ingredients for",
+    "ingredients to make",
+    "ingredients of",
+    "kya kya lagega",
+    "kya saman chahiye",
+)
+
+
+def _extract_dish_hint(text: str) -> str:
+    """Best-effort dish name for an unmatched recipe request."""
+    cleaned = text.lower()
+    for marker in sorted(RECIPE_MARKERS, key=len, reverse=True):
+        cleaned = cleaned.replace(marker, " ")
+    cleaned = re.sub(
+        r"\b(i|we|me|mujhe|please|pls|bhaiya|bhai|ji|want|wanna|like|to|make|making|"
+        r"cook|cooking|how|do|can|you|tell|some|a|an|the|recipe|ingredients?)\b",
+        " ",
+        cleaned,
+    )
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,!?-")
+    return cleaned[:60]
 
 
 @dataclass
@@ -232,14 +329,24 @@ def parse_message(
 
     # 6b. Dish / recipe request fallback (DeepSeek handles arbitrary dishes when enabled)
     if any(m in lower for m in RECIPE_MARKERS):
-        for key, (dish_name, ing_queries) in FALLBACK_RECIPES.items():
+        # Longest key first so "masala dosa" wins over "dosa", "paneer butter masala" over "paneer".
+        for key in sorted(FALLBACK_RECIPES, key=len, reverse=True):
             if re.search(rf"\b{re.escape(key)}\b", lower):
+                dish_name, ing_queries = FALLBACK_RECIPES[key]
                 return ParsedIntent(
                     intent="recipe",
                     dish=dish_name,
                     items=[ParsedItem(raw=q, query=q, quantity=1) for q in ing_queries],
                     raw_text=raw,
                 )
+        # Recipe request for a dish outside the built-in book: keep it as a recipe
+        # instead of misreading it as an order for an unavailable product.
+        if any(m in lower for m in STRONG_RECIPE_MARKERS):
+            return ParsedIntent(
+                intent="recipe_unknown",
+                dish=_extract_dish_hint(raw),
+                raw_text=raw,
+            )
 
     # 7. Availability question vs Order
     is_avail_q = any(m in lower for m in AVAILABILITY_MARKERS) or (

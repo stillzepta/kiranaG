@@ -122,6 +122,7 @@ class KiranaAgent:
             recipe_items = self.pending_recipes.pop(cid)
             return await self._process_order(customer, recipe_items, trace, existing_cart=cart)
         parsed=parse_message(message)
+        is_recipe_request = parsed.intent in ("recipe", "recipe_unknown")
         recipe_dish = parsed.dish
         recipe_intro = ""
         if self.deepseek.enabled:
@@ -130,14 +131,14 @@ class KiranaAgent:
             ai = await self.deepseek.parse_order(message, catalog_names=inv_names, customer_memory=memory_ctx)
             if ai:
                 ai_intent = ai.get("intent", "")
-                if ai_intent == "chitchat" and ai.get("reply"):
+                if ai_intent == "chitchat" and ai.get("reply") and not is_recipe_request:
                     return {"reply": ai["reply"], "customer": customer, "mcp_trace": trace}
                 if ai_intent == "cancel":
                     self._clear_cart(cid); self.pending_recipes.pop(cid, None)
                     return {"reply": "Order cancel kar diya. Kya order karna hai?", "customer": customer, "cart_cancelled": True, "mcp_trace": trace}
                 if ai_intent == "confirm" and cart:
                     return await self._checkout(customer, nick, cart, trace)
-                if ai_intent in ("recommend", "suggestions"):
+                if ai_intent in ("recommend", "suggestions") and not is_recipe_request:
                     rec_items = [
                         ParsedItem(
                             raw=i.get("raw", i.get("query", "")),
@@ -150,7 +151,7 @@ class KiranaAgent:
                     return await self._handle_recommendation(
                         customer, nick, rec_items, trace, reply=(ai.get("reply") or "").strip(), memory_ctx=memory_ctx
                     )
-                if ai_intent == "repeat_order":
+                if ai_intent == "repeat_order" and not is_recipe_request:
                     rep_items = [
                         ParsedItem(
                             raw=i.get("raw", i.get("query", "")),
@@ -180,7 +181,7 @@ class KiranaAgent:
                     parsed.intent = "recipe"
                     recipe_dish = (ai.get("dish") or "").strip() or recipe_dish or "your dish"
                     recipe_intro = (ai.get("reply") or "").strip()
-                elif ai_intent in ("order", "availability_check") and ai.get("items"):
+                elif ai_intent in ("order", "availability_check") and ai.get("items") and not is_recipe_request:
                     parsed.items = [
                         ParsedItem(
                             raw=i.get("raw", i.get("query", "")),
@@ -197,6 +198,17 @@ class KiranaAgent:
                 return await self._handle_recommendation(customer, nick, [], trace, memory_ctx=memory_ctx)
         if parsed.intent == "recipe":
             return await self._handle_recipe(customer, nick, recipe_dish or "your dish", parsed.items, trace, intro=recipe_intro)
+        if parsed.intent == "recipe_unknown":
+            dish = recipe_dish or "is dish"
+            return {
+                "reply": (
+                    f"Sorry {nick}, **{dish}** ki exact recipe mere recipe book mein nahi hai. "
+                    "Main dosa, idli, poha, upma, paneer butter masala, biryani, momo, pasta, "
+                    "sandwich, pizza, rajma, chole aur kheer ke ingredients bata sakta hoon."
+                ),
+                "customer": customer,
+                "mcp_trace": trace,
+            }
         if parsed.intent == "availability_check":
             return await self._handle_availability(customer, nick, parsed.items, trace)
         if parsed.intent!="order": return {"reply":f"Maaf kijiye {nick}, item aur quantity bataiye.","customer":customer,"mcp_trace":trace}
