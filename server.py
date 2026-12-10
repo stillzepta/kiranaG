@@ -541,7 +541,7 @@ async def import_bill_items(req: ImportBillRequest) -> dict:
     results = []
 
     for it in req.items:
-        if it.quantity <= 0 or it.price <= 0 or not it.name.strip():
+        if it.quantity <= 0 or not it.name.strip():
             continue
         pid = it.product_id
         if not pid:
@@ -560,6 +560,7 @@ async def import_bill_items(req: ImportBillRequest) -> dict:
                 restocked += 1
                 results.append({"action": "restock", "name": res["name"], "new_stock": res["new_stock"]})
         else:
+            unit_price = float(it.price) if float(it.price or 0) > 0 else 20.0
             res = await hub.call_tool(
                 "add_product",
                 {
@@ -567,7 +568,7 @@ async def import_bill_items(req: ImportBillRequest) -> dict:
                     "brand": it.brand.strip() or "Local",
                     "category": it.category,
                     "unit": it.unit.strip() or "packet",
-                    "price_rupees": float(it.price),
+                    "price_rupees": unit_price,
                     "stock": int(it.quantity),
                     "low_stock_threshold": 5,
                     "aliases": [],

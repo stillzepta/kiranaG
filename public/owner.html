@@ -613,27 +613,183 @@
       }
     });
 
-    byId('scanBillBtn').addEventListener('click', () => {
+    async function loadTesseract() {
+      if (window.Tesseract) return window.Tesseract;
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+        s.onload = resolve;
+        s.onerror = () => reject(new Error('Could not load OCR library'));
+        document.head.appendChild(s);
+      });
+      return window.Tesseract;
+    }
+
+    async function preprocessBillForOcr(dataUrl) {
+      return new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = img.width < 1200 ? Math.min(2, 1400 / Math.max(1, img.width)) : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const data = imageData.data;
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 16) {
+            sum += (data[i] + data[i + 1] + data[i + 2]) / 3;
+          }
+          const avg = sum / Math.max(1, data.length / 16);
+          if (avg < 128) {
+            for (let i = 0; i < data.length; i += 4) {
+              data[i] = 255 - data[i];
+              data[i + 1] = 255 - data[i + 1];
+              data[i + 2] = 255 - data[i + 2];
+            }
+            ctx.putImageData(imageData, 0, 0);
+          }
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
+    }
+
+    function matchInventoryProduct(rawName) {
+      const q = rawName.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+      if (!q || !state?.inventory) return null;
+      const tokens = q.split(/\s+/).filter(t => t.length >= 3);
+      let best = null;
+      let bestScore = 0;
+      for (const p of state.inventory) {
+        const hay = `${p.name} ${p.brand || ''} ${(p.aliases || []).join(' ')}`.toLowerCase();
+        if (hay.includes(q)) return p;
+        let hits = 0;
+        for (const t of tokens) {
+          if (hay.includes(t)) hits += 1;
+        }
+        const score = tokens.length ? hits / tokens.length : 0;
+        if (score >= 0.6 && score > bestScore) {
+          bestScore = score;
+          best = p;
+        }
+      }
+      return best;
+    }
+
+    function parseBillOcrText(text) {
+      const skipRe = /\b(gstin|invoice|billed|total|subtotal|cgst|sgst|igst|tax|hsn|description|rate|amount|qty|quantity|date|phone|road|street|bangalore|bengaluru|karnataka|traders|store|page)\b/i;
+      const unitRe = /\b(bags?|tins?|packs?|packets?|pcs?|pieces?|kgs?|grams?|g|ltrs?|litres?|l|boxes?|bottles?)\b/i;
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 4);
+      const parsed = [];
+      for (const line of lines) {
+        if (skipRe.test(line)) continue;
+        // Look for lines with a product name followed by numbers (HSN, qty, rate, amount)
+        const nums = Array.from(line.matchAll(/(?:₹|rs\.?\s*)?(\d[\d,]*(?:\.\d{1,2})?)/gi))
+          .map(m => ({ raw: m[0], val: Number(m[1].replace(/,/g, '')), idx: m.index ?? 0 }));
+        if (!nums.length) continue;
+        const firstNumIdx = nums[0].idx;
+        let namePart = line.slice(0, firstNumIdx).replace(/[|•·—–]+/g, ' ').trim();
+        // If namePart ended with pack size like "(25kg", keep the closing paren if present
+        const parenMatch = line.match(/^([A-Za-z][A-Za-z0-9\s/&().'-]{2,60}?\))/);
+        if (parenMatch && parenMatch[1].length > namePart.length) {
+          namePart = parenMatch[1].trim();
+        }
+        namePart = namePart.replace(/^[^A-Za-z]+/, '').trim();
+        if (namePart.length < 3 || !/[a-z]{3}/i.test(namePart)) continue;
+
+        // Heuristic: skip 4-digit HSN codes (>=1000 & integer without ₹/.00), pick small int as qty, ₹/rate as price
+        let qty = 1;
+        let price = 0;
+        const afterNameNums = nums.filter(n => n.idx >= namePart.length);
+        const candidates = afterNameNums.length ? afterNameNums : nums;
+        const smallInt = candidates.find(n => Number.isInteger(n.val) && n.val >= 1 && n.val <= 500 && !n.raw.includes('₹') && !(n.val >= 1000));
+        if (smallInt) qty = smallInt.val;
+        const priceCandidates = candidates.filter(n => n !== smallInt && n.val > 0 && !(Number.isInteger(n.val) && n.val >= 1000 && n.val <= 9999 && !n.raw.includes('₹') && !n.raw.includes('.')));
+        if (priceCandidates.length) {
+          price = priceCandidates[0].val;
+        }
+        const unitMatch = line.match(unitRe);
+        const matched = matchInventoryProduct(namePart);
+        parsed.push({
+          product_id: matched ? matched.id : null,
+          action: matched ? 'restock' : 'new',
+          name: matched ? matched.name : namePart,
+          brand: matched ? matched.brand : 'Local',
+          category: matched ? matched.category : 'staples',
+          unit: matched ? matched.unit : (unitMatch ? unitMatch[1].toLowerCase() : 'packet'),
+          price: price || (matched ? matched.price : 20),
+          quantity: qty,
+        });
+      }
+      return parsed;
+    }
+
+    byId('scanBillBtn').addEventListener('click', async () => {
       if (!billImageDataUrl) {
         byId('scanBillNote').textContent = 'Please select a bill photo first, or use + Add Row.';
         return;
       }
+      const btn = byId('scanBillBtn');
+      const note = byId('scanBillNote');
       const [meta, b64] = billImageDataUrl.split(',');
       const mimeMatch = (meta || '').match(/data:([^;]+);/);
       const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
-      run(byId('scanBillBtn'), async () => {
-        const res = await request('/api/inventory/scan-bill', { image_base64: b64 || billImageDataUrl, mime_type: mimeType });
+      btn.disabled = true;
+      note.textContent = 'Scanning bill photo…';
+      try {
+        let items = [];
+        let noteText = '';
+        let backendUsedVision = false;
+        try {
+          const resp = await fetch('/api/inventory/scan-bill', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image_base64: b64 || billImageDataUrl, mime_type: mimeType }),
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.vision_used && Array.isArray(data.items) && data.items.length) {
+              items = data.items;
+              noteText = data.note || `Detected ${items.length} item(s). Review and click Import All to Inventory.`;
+              backendUsedVision = true;
+            }
+          }
+        } catch (_) {
+          // Fall through to browser OCR
+        }
+
+        if (!backendUsedVision) {
+          note.textContent = 'Reading bill text in browser (OCR)…';
+          const Tesseract = await loadTesseract();
+          const ocrImage = await preprocessBillForOcr(billImageDataUrl);
+          const result = await Tesseract.recognize(ocrImage, 'eng');
+          items = parseBillOcrText(result?.data?.text || '');
+          noteText = items.length
+            ? `Extracted ${items.length} item(s) from bill photo. Review/edit below and click Import All to Inventory.`
+            : 'Could not auto-detect table rows cleanly. Add or edit items below using + Add Row.';
+        }
+
         const rows = byId('billImportRows');
         rows.innerHTML = '';
-        (res.items || []).forEach(item => appendBillRow(item));
-        byId('scanBillNote').textContent = res.note || `Found ${(res.items || []).length} item(s). Review and click Import All to Inventory.`;
-        if (!(res.items || []).length) {
+        items.forEach(item => appendBillRow(item));
+        note.textContent = noteText;
+        if (!items.length) {
           appendBillRow({ name: '', price: 0, quantity: 1, action: 'new' });
         }
-      });
+      } catch (err) {
+        note.textContent = `Scan failed (${err.message}). You can still add items manually with + Add Row.`;
+        if (!byId('billImportRows').children.length) {
+          appendBillRow({ name: '', price: 0, quantity: 1, action: 'new' });
+        }
+      } finally {
+        btn.disabled = false;
+      }
     });
 
-    byId('importBillBtn').addEventListener('click', () => {
+    byId('importBillBtn').addEventListener('click', async () => {
       const rows = Array.from(byId('billImportRows').querySelectorAll('.bill-import-row'));
       const items = rows.map(row => ({
         product_id: row.dataset.productId || null,
@@ -648,17 +804,76 @@
         byId('scanBillNote').textContent = 'Add at least one valid item with name and quantity.';
         return;
       }
-      run(byId('importBillBtn'), async () => {
-        const res = await request('/api/inventory/import-bill', { items });
-        byId('billImportRows').innerHTML = '';
-        byId('importBillBtn').style.display = 'none';
-        byId('billPhotoInput').value = '';
-        byId('billPreview').style.display = 'none';
-        billImageDataUrl = '';
-        byId('scanBillBox').open = false;
+      const btn = byId('importBillBtn');
+      btn.disabled = true;
+      try {
+        const resp = await fetch('/api/inventory/import-bill', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items }),
+        });
+        if (resp.ok) {
+          const res = await resp.json();
+          byId('billImportRows').innerHTML = '';
+          byId('importBillBtn').style.display = 'none';
+          byId('billPhotoInput').value = '';
+          byId('billPreview').style.display = 'none';
+          billImageDataUrl = '';
+          byId('scanBillBox').open = false;
+          byId('lowOnly').checked = false;
+          await refresh(`Imported bill: ${res.restocked} restocked, ${res.added} new product(s) added.`);
+          return;
+        }
+        // Fallback if Cloud Run backend is on an older build (404 on /api/inventory/import-bill)
+        let restocked = 0;
+        let added = 0;
+        let skippedNew = 0;
+        for (const it of items) {
+          const matched = it.product_id ? { id: it.product_id } : matchInventoryProduct(it.name);
+          if (matched?.id) {
+            const r = await fetch('/api/inventory/restock', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ product_id: matched.id, delta: Math.round(it.quantity) }),
+            });
+            if (r.ok) restocked += 1;
+          } else {
+            const rAdd = await fetch('/api/inventory/add', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                name: it.name,
+                brand: it.brand || 'Local',
+                category: it.category || 'staples',
+                unit: it.unit || 'packet',
+                price: it.price > 0 ? it.price : 20,
+                stock: Math.round(it.quantity),
+                low_stock_threshold: 5,
+                aliases: '',
+              }),
+            });
+            if (rAdd.ok) added += 1;
+            else skippedNew += 1;
+          }
+        }
         byId('lowOnly').checked = false;
-        await refresh(`Imported bill: ${res.restocked} restocked, ${res.added} new product(s) added.`);
-      });
+        if (skippedNew > 0) {
+          byId('scanBillNote').textContent = `Restocked ${restocked} existing item(s). ${skippedNew} new item(s) could not be created because the live Cloud Run backend needs to be redeployed.`;
+          await refresh(`Restocked ${restocked} existing item(s); redeploy backend to add ${skippedNew} new item(s).`);
+        } else {
+          byId('billImportRows').innerHTML = '';
+          byId('importBillBtn').style.display = 'none';
+          byId('billPhotoInput').value = '';
+          byId('billPreview').style.display = 'none';
+          billImageDataUrl = '';
+          byId('scanBillBox').open = false;
+          await refresh(`Imported bill: ${restocked} restocked, ${added} new product(s) added.`);
+        }
+      } catch (err) {
+        byId('scanBillNote').textContent = `Import failed: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     byId('makeDrafts').addEventListener('click', event => run(event.currentTarget, async () => {
