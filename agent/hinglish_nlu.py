@@ -174,7 +174,15 @@ FALLBACK_RECIPES: dict[str, tuple[str, list[str]]] = {
     "cake": ("Cake", ["maida", "cheeni", "butter", "doodh", "eggs"]),
 }
 
+HINDI_RECIPE_MARKERS = ("रेसिपी", "रेसिपि", "विधि", "कैसे बन", "क्या लगेगा")
+DOSA_SPOKEN_NAMES = re.compile(
+    r"(?<![\w\u0900-\u097f])(?:डोसा|दोसा|डोसे|दोसे|dosai)(?![\w\u0900-\u097f])"
+)
+
 RECIPE_MARKERS = (
+    *HINDI_RECIPE_MARKERS,
+    "बनाने के लिए",
+    "बनाना है",
     "want to make",
     "wanna make",
     "like to make",
@@ -210,6 +218,7 @@ RECIPE_MARKERS = (
 # Only these clearly ask for a recipe. Ambiguous phrases like "2 maggi banana hai"
 # are treated as orders when the dish is not in the built-in recipe book.
 STRONG_RECIPE_MARKERS = (
+    *HINDI_RECIPE_MARKERS,
     "want to make",
     "wanna make",
     "like to make",
@@ -329,9 +338,10 @@ def parse_message(
 
     # 6b. Dish / recipe request fallback (DeepSeek handles arbitrary dishes when enabled)
     if any(m in lower for m in RECIPE_MARKERS):
+        recipe_text = DOSA_SPOKEN_NAMES.sub("dosa", lower).replace("मसाला dosa", "masala dosa")
         # Longest key first so "masala dosa" wins over "dosa", "paneer butter masala" over "paneer".
         for key in sorted(FALLBACK_RECIPES, key=len, reverse=True):
-            if re.search(rf"\b{re.escape(key)}\b", lower):
+            if re.search(rf"\b{re.escape(key)}\b", recipe_text):
                 dish_name, ing_queries = FALLBACK_RECIPES[key]
                 return ParsedIntent(
                     intent="recipe",

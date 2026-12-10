@@ -22,6 +22,11 @@ class RecipeIntentTests(unittest.TestCase):
         self.assert_recipe("I want to make dosa", "Dosa", "rice")
         self.assert_recipe("dosa kaise banaye", "Dosa", "urad dal")
 
+    def test_spoken_hindi_dosa(self):
+        self.assert_recipe("मुझे डोसा की रेसिपी चाहिए।", "Dosa", "urad dal")
+        self.assert_recipe("दोसे कैसे बनाएँ?", "Dosa", "rice")
+        self.assert_recipe("मसाला डोसा बनाने के लिए क्या चाहिए", "Masala Dosa", "potato")
+
     def test_masala_dosa_wins_over_dosa(self):
         self.assert_recipe("masala dosa recipe", "Masala Dosa", "potato")
 
