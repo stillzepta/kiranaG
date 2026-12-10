@@ -571,24 +571,40 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
 
     function addPaymentOptions(bill) {
       const box = document.getElementById('chatMessages');
-      addMsg(`Aapka bill ${bill.bill_id} (₹${bill.total}) ban gaya hai! Payment kaise karna chahenge?`, 'bot');
+      addMsg(`Aapka bill ${bill.bill_id} (₹${bill.total}) ban gaya hai! 🚚 Delivery chahiye ya 🛍️ Take Away?`, 'bot');
       const wrap = document.createElement('div');
       wrap.className = 'option-cards';
       wrap.innerHTML = `
-        <button type="button" class="btn-rzp">💳 Pay Online (QR)</button>
+        <button type="button" class="btn-rzp">🚚 Deliver Now (Pay Online)</button>
+        <button type="button" class="btn-add-cart" style="padding:9px 14px;">🛍️ Take Away (Pack Order)</button>
         <button type="button" class="btn-udhaar">📒 Add to Shop Udhaar</button>
       `;
-      const [payBtn, udhaarBtn] = wrap.querySelectorAll('button');
-      payBtn.onclick = () => showQrPayment(bill, wrap);
+      const [deliverBtn, takeawayBtn, udhaarBtn] = wrap.querySelectorAll('button');
+      deliverBtn.onclick = () => showQrPayment(bill, wrap, 'delivery');
+      takeawayBtn.onclick = () => chooseTakeAway(bill, wrap);
       udhaarBtn.onclick = () => payWithUdhaar(bill.bill_id, wrap);
       box.appendChild(wrap);
       box.scrollTop = box.scrollHeight;
     }
 
-    function showQrPayment(bill, wrap) {
-      pendingQrBill = { bill, wrap };
+    async function chooseTakeAway(bill, wrap) {
+      const res = await fetch('/api/orders/takeaway', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bill_id: bill.bill_id, fulfillment: 'takeaway' })
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (wrap) wrap.remove();
+        addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain (Pay at shop ya Udhaar).`, 'bot');
+        await refreshCustomer();
+      }
+    }
+
+    function showQrPayment(bill, wrap, fulfillment = 'delivery') {
+      pendingQrBill = { bill, wrap, fulfillment };
       const upiUri = `upi://pay?pa=sharmakirana@upi&pn=Sharma%20Kirana%20Store&am=${bill.total}&cu=INR&tn=${encodeURIComponent(bill.bill_id)}`;
-      document.getElementById('qrOrderMeta').textContent = `Bill: ${bill.bill_id}`;
+      document.getElementById('qrOrderMeta').textContent = `${fulfillment === 'delivery' ? '🚚 Home Delivery' : 'Pickup'} • ${bill.bill_id}`;
       document.getElementById('qrAmountText').textContent = `₹${bill.total}`;
       document.getElementById('qrImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=${encodeURIComponent(upiUri)}`;
       document.getElementById('qrModal').classList.remove('hidden');
@@ -601,17 +617,20 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
 
     async function confirmUpiPaid() {
       if (!pendingQrBill) return;
-      const { bill, wrap } = pendingQrBill;
+      const { bill, wrap, fulfillment } = pendingQrBill;
       closeQrModal();
       const res = await fetch('/api/payments/upi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bill_id: bill.bill_id })
+        body: JSON.stringify({ bill_id: bill.bill_id, fulfillment })
       });
       const data = await res.json();
       if (data.success) {
         if (wrap) wrap.remove();
-        addMsg(`✅ Payment received! ${data.bill_id} (₹${data.total}) UPI QR se paid ho gaya hai.`, 'bot');
+        const msg = fulfillment === 'delivery'
+          ? `✅ Payment received! ${data.bill_id} (₹${data.total}) paid ho gaya hai — hum aapka order abhi deliver karne bhej rahe hain! 🚚`
+          : `✅ Payment received! ${data.bill_id} (₹${data.total}) UPI QR se paid ho gaya hai.`;
+        addMsg(msg, 'bot');
         await refreshCustomer();
       }
     }

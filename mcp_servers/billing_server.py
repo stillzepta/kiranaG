@@ -12,7 +12,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from mcp.server.mcpserver import MCPServer
-from db.store_db import format_paise, get_connection, init_db, row_to_dict
+from db.store_db import format_paise, get_connection, init_db, record_owner_notification, row_to_dict
 
 mcp = MCPServer("kirana-billing")
 
@@ -155,7 +155,7 @@ def checkout_quote(quote_id: str, customer_id: str, items: list[dict]) -> dict:
         if existing:
             if existing["customer_id"] != customer_id:
                 return {"success": False, "error": "Quote belongs to another customer"}
-            return json.loads(existing["receipt_json"])
+            return {**json.loads(existing["receipt_json"]), "idempotent_replay": True}
         if not items or not quote_id:
             return {"success": False, "error": "Empty quote"}
         grouped = {}
@@ -230,9 +230,14 @@ def checkout_quote(quote_id: str, customer_id: str, items: list[dict]) -> dict:
                   "total": total / 100, "subtotal_paise": total, "discount_paise": 0,
                   "total_paise": total, "payment_mode": "UPI/Cash", "created_at": now,
                   "receipt_text": "\n".join(receipt_lines), "low_stock_ids": low_ids}
+        notification = record_owner_notification(
+            conn, bill_id=bill_id, kind="new_order", title=f"New order · {bill_id}",
+            message=f"{customer['name']} placed an order for {format_paise(total)}",
+            amount=total / 100, customer_name=customer["name"], payment_status="Payment pending",
+        )
         conn.execute("INSERT INTO checkout_receipts VALUES (?, ?, ?)", (quote_id, customer_id, json.dumps(result)))
         conn.commit()
-        return result
+        return {**result, "notification": notification}
     finally:
         conn.close()
 
@@ -250,15 +255,18 @@ def get_bill(bill_id: str) -> dict:
 
 
 @mcp.tool()
-def list_recent_bills(limit: int = 10) -> dict:
-    """List the most recent bills."""
+def list_recent_bills(limit: int = 10, customer_id: str | None = None) -> dict:
+    """List recent bills, optionally restricted to one customer ID."""
     init_db()
     conn = get_connection()
+    filters = "WHERE b.customer_id = ?" if customer_id is not None else ""
+    bounded_limit = max(1, min(limit, 100))
+    params = (customer_id, bounded_limit) if customer_id is not None else (bounded_limit,)
     rows = conn.execute(
-        """SELECT b.*, c.name AS customer_name
+        f"""SELECT b.*, c.name AS customer_name, c.phone AS customer_phone
         FROM bills b LEFT JOIN customers c ON b.customer_id = c.id
-        ORDER BY b.created_at DESC LIMIT ?""",
-        (limit,),
+        {filters} ORDER BY b.created_at DESC, b.id DESC LIMIT ?""",
+        params,
     ).fetchall()
     conn.close()
     return {"bills": [row_to_dict(r) for r in rows]}
@@ -271,7 +279,9 @@ def set_bill_payment(
     status: str = "paid",
     add_to_udhaar: bool = False,
 ) -> dict:
-    """Record payment (Razorpay Test) or add bill total to customer's shop Udhaar atomically."""
+    """Record a manual payment or move an unpaid invoice to the customer's Udhaar."""
+    if status not in ("paid", "udhaar", "takeaway_packing") or add_to_udhaar != (status == "udhaar"):
+        return {"success": False, "error": "Invalid payment status"}
     init_db()
     conn = get_connection()
     conn.execute("BEGIN IMMEDIATE")
@@ -287,8 +297,10 @@ def set_bill_payment(
         total_paise = int(b.get("total_paise") or round(float(b.get("total", 0)) * 100))
 
         # Idempotent if already settled with same status
-        if b.get("status") in ("paid", "udhaar") and b.get("status") == status:
-            cust = conn.execute("SELECT udhaar_balance_paise FROM customers WHERE id = ?", (cust_id,)).fetchone()
+        if b.get("status") == status and (
+            status in ("paid", "udhaar") or b["payment_mode"] == payment_mode
+        ):
+            cust = conn.execute("SELECT name, udhaar_balance_paise FROM customers WHERE id = ?", (cust_id,)).fetchone()
             udhaar_paise = int(cust["udhaar_balance_paise"]) if cust else 0
             conn.execute("ROLLBACK")
             conn.close()
@@ -302,6 +314,16 @@ def set_bill_payment(
                 "already_settled": True,
             }
 
+        if b.get("status") == "paid" or (status == "takeaway_packing" and b.get("status") == "udhaar"):
+            conn.execute("ROLLBACK")
+            conn.close()
+            return {"success": False, "error": "This bill already has a recorded payment status"}
+        if b.get("status") == "udhaar":
+            conn.execute(
+                """UPDATE customers SET udhaar_balance_paise = MAX(0, udhaar_balance_paise - ?)
+                   WHERE id = ?""", (total_paise, cust_id)
+            )
+
         conn.execute(
             "UPDATE bills SET payment_mode = ?, status = ? WHERE id = ?",
             (payment_mode, status, bill_id),
@@ -313,14 +335,27 @@ def set_bill_payment(
                 (total_paise, cust_id),
             )
 
-        cust = conn.execute("SELECT udhaar_balance_paise FROM customers WHERE id = ?", (cust_id,)).fetchone()
+        cust = conn.execute("SELECT name, udhaar_balance_paise FROM customers WHERE id = ?", (cust_id,)).fetchone()
         udhaar_paise = int(cust["udhaar_balance_paise"]) if cust else 0
+        if status == "takeaway_packing":
+            kind, payment_label = "takeaway_order", "Pickup · Payment pending"
+        elif status == "udhaar":
+            kind, payment_label = "udhaar_added", "Udhaar · Pay later"
+        else:
+            kind = "delivery_order" if payment_mode.startswith("Home Delivery") else "payment_received"
+            payment_label = "Paid · Manually recorded"
+        notification = record_owner_notification(
+            conn, bill_id=bill_id, kind=kind,
+            title=f"{payment_label} · {bill_id}", message=f"{format_paise(total_paise)} · {cust['name']}",
+            amount=total_paise / 100, customer_name=cust["name"], payment_status=payment_label,
+        )
         conn.execute("COMMIT")
         conn.close()
         return {
             "success": True,
             "bill_id": bill_id,
             "customer_id": cust_id,
+            "notification": notification,
             "total_paise": total_paise,
             "total": round(total_paise / 100.0, 2),
             "payment_mode": payment_mode,

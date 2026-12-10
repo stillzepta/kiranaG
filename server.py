@@ -40,6 +40,7 @@ agent = KiranaAgent(hub)
 demo_lock = asyncio.Lock()
 recent_mcp_traces: list[dict] = []
 
+
 def _list_notifications(limit: int = 30) -> list[dict]:
     conn = get_connection()
     rows = conn.execute(
@@ -125,7 +126,7 @@ async def owner_dashboard() -> str:
 async def chat(req: ChatRequest) -> dict:
     await _ensure_ready()
     await sb.save_chat_message(req.customer, "user", req.message)
-    res = await agent.handle_message(req.customer, req.message)
+    res = await agent.handle_message(req.customer, req.message, req.quote_id)
     await sb.save_chat_message(req.customer, "bot", res.get("reply", ""))
     cust = res.get("customer")
     if cust:
@@ -151,7 +152,7 @@ async def get_state(customer: str = "9876543210") -> dict:
     await _ensure_ready()
     inv = await hub.call_tool("list_inventory", {})
     low = await hub.call_tool("get_low_stock_products", {})
-    bills = await hub.call_tool("list_recent_bills", {"limit": 10})
+    bills = await hub.call_tool("list_recent_bills", {"limit": 30})
     drafts = await hub.call_tool("list_reorder_drafts", {})
     prof = await hub.call_tool("get_customer_profile", {"identifier": customer})
 
@@ -170,10 +171,10 @@ async def get_state(customer: str = "9876543210") -> dict:
         )
         customer_bills = ledger.get("bills", [])
 
-    sb_notifs = await sb.fetch_notifications()
-    sb_customers = await sb.fetch_all_customers()
-    sb_bills = await sb.fetch_bills(20)
-    chat_history = await sb.fetch_chat_history(customer)
+    sb_notifs, sb_customers, sb_bills, chat_history = await asyncio.gather(
+        sb.fetch_notifications(), sb.fetch_all_customers(), sb.fetch_bills(30),
+        sb.fetch_chat_history(customer),
+    )
 
     local_notifs = _list_notifications()
     local_customers = _list_all_customers()
@@ -301,18 +302,58 @@ async def send_draft(draft_id: str) -> dict:
 
 class PaymentOrderRequest(BaseModel):
     bill_id: str
+    fulfillment: str = "pickup"
 
 
 @app.post("/api/payments/upi")
 async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
     await _ensure_ready()
     trace: list[dict] = []
+    mode_label = (
+        "Home Delivery • UPI QR (Manually recorded)"
+        if req.fulfillment == "delivery"
+        else "UPI QR (Manually recorded)"
+    )
     res = await hub.call_tool(
         "set_bill_payment",
         {
             "bill_id": req.bill_id,
-            "payment_mode": "UPI QR (Manually recorded)",
+            "payment_mode": mode_label,
             "status": "paid",
+            "add_to_udhaar": False,
+        },
+        trace=trace,
+    )
+    if trace:
+        recent_mcp_traces[:0] = trace
+        del recent_mcp_traces[40:]
+    if res.get("success") and not res.get("already_settled"):
+        if res.get("notification"):
+            await sb.save_notification(res["notification"])
+        bill_res = await hub.call_tool("get_bill", {"bill_id": req.bill_id})
+        if bill_res.get("found"):
+            b = bill_res["bill"]
+            b["bill_id"] = b["id"]
+            b["items"] = b["items_json"]
+            profile = await hub.call_tool("get_customer_profile", {"identifier": b["customer_id"]})
+            if profile.get("found"):
+                c = profile["customer"]
+                b["customer_name"] = c["name"]
+                await sb.upsert_bill(b, c["phone"])
+                await sb.upsert_customer(c["phone"], c["name"], res["udhaar_balance_paise"])
+    return res
+
+
+@app.post("/api/orders/takeaway")
+async def mark_takeaway(req: PaymentOrderRequest) -> dict:
+    await _ensure_ready()
+    trace: list[dict] = []
+    res = await hub.call_tool(
+        "set_bill_payment",
+        {
+            "bill_id": req.bill_id,
+            "payment_mode": "Take Away (Pack Order)",
+            "status": "takeaway_packing",
             "add_to_udhaar": False,
         },
         trace=trace,
