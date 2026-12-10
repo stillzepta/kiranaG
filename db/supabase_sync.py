@@ -136,7 +136,7 @@ async def upsert_bill(bill: dict[str, Any], customer_phone: str) -> None:
                     "id": bill["bill_id"],
                     "customer_phone": norm_phone,
                     "customer_name": bill.get("customer_name", norm_phone),
-                    "items_json": bill.get("items", []),
+                    "items_json": bill.get("items") or bill.get("items_json") or [],
                     "total_paise": total_paise,
                     "total": round(total_paise / 100.0, 2),
                     "payment_mode": bill.get("payment_mode", "UPI/Cash"),

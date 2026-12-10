@@ -277,12 +277,16 @@
       if (activeTab === 'bills') {
         byId('billList').innerHTML = state.bills.map(bill => {
           const isOpen = openBills.has(bill.id) ? 'open' : '';
+          const items = bill.items_json || bill.items || [];
+          const bodyHtml = items.length
+            ? `<ul>${items.map(item =>
+                `<li>${escape(item.name)} × ${escape(item.qty)} · ${money(item.line_total ?? item.line_total_paise / 100)}</li>`
+              ).join('')}</ul>`
+            : `<pre>${escape(bill.receipt_text || 'No item details recorded.')}</pre>`;
           return `<article class="card"><div class="row">
             <div><h3>${escape(bill.id)}</h3><p class="muted">${escape(bill.customer_name || bill.customer_phone || 'Customer')} · ${escape(bill.payment_mode || 'UPI/Cash')}</p></div>
             <strong>${money(bill.total)}</strong>
-          </div><details data-bill="${escape(bill.id)}" ${isOpen}><summary>View items (${(bill.items_json || []).length})</summary><ul>${(bill.items_json || []).map(item =>
-            `<li>${escape(item.name)} × ${escape(item.qty)} · ${money(item.line_total ?? item.line_total_paise / 100)}</li>`
-          ).join('')}</ul></details></article>`;
+          </div><details data-bill="${escape(bill.id)}" ${isOpen}><summary>View items (${items.length})</summary>${bodyHtml}</details></article>`;
         }).join('') || '<p class="card">No bills yet.</p>';
       }
 
