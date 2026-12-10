@@ -1,4 +1,6 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
   "rewrites": [
     {
       "source": "/customer",
@@ -17,8 +19,16 @@
       "destination": "https://kirana-backend-549894966197.asia-south1.run.app/api/:path*"
     },
     {
+      "source": "/voice/:path*",
+      "destination": "https://kirana-backend-549894966197.asia-south1.run.app/voice/:path*"
+    },
+    {
       "source": "/webhook/:path*",
       "destination": "https://kirana-backend-549894966197.asia-south1.run.app/webhook/:path*"
+    },
+    {
+      "source": "/webhooks/:path*",
+      "destination": "https://kirana-backend-549894966197.asia-south1.run.app/webhooks/:path*"
     }
   ]
 }

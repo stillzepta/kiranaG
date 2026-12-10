@@ -1,0 +1,16 @@
+.venv/
+.git/
+.gitignore
+.env
+.env.example
+.DS_Store
+__pycache__/
+*.pyc
+*.pyo
+kirana_store.db
+tests/
+whatsapp_bridge/
+README.md
+MVP_PROMPT.md
+ROADMAP.md
+start_twilio_bot.sh

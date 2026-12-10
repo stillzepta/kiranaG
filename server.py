@@ -14,6 +14,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 import httpx
 from fastapi import FastAPI, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
@@ -21,6 +22,7 @@ from agent.kirana_agent import KiranaAgent
 from agent.mcp_hub import MCPHub
 from db import supabase_sync as sb
 from db.store_db import get_connection, init_db, row_to_dict
+from voice import voice_router
 from whatsapp import whatsapp_router
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -79,8 +81,47 @@ async def lifespan(_app: FastAPI):
             await hub.close()
 
 
+async def _record_turn(customer_identifier: str, user_message: str, res: dict, source: str = "chat") -> None:
+    """Persist chat logs, MCP traces, bills, and owner notifications for chat or voice."""
+    cust = res.get("customer") or {}
+    phone = cust.get("phone") or customer_identifier
+    user_text = f"[Voice] {user_message}" if source == "voice" and user_message else user_message
+    if user_text:
+        await sb.save_chat_message(phone, "user", user_text)
+    await sb.save_chat_message(phone, "bot", res.get("reply", ""))
+    if cust:
+        await sb.upsert_customer(
+            phone,
+            cust.get("name", phone),
+            int(cust.get("udhaar_balance_paise") or 0),
+        )
+    trace = res.get("mcp_trace", [])
+    if trace:
+        recent_mcp_traces[:0] = list(reversed(trace))
+        del recent_mcp_traces[40:]
+    bill = res.get("bill")
+    if bill and not bill.get("idempotent_replay"):
+        await sb.upsert_bill(bill, phone)
+        if bill.get("notification"):
+            await sb.save_notification(bill["notification"])
+
+
+async def _record_voice_turn(customer_identifier: str, transcript: str, res: dict) -> None:
+    await _record_turn(customer_identifier, transcript, res, source="voice")
+
+
 app = FastAPI(title="Kirana Store MCP Agent", lifespan=lifespan)
+_cors_origins = [
+    o.strip() for o in os.environ.get("CORS_ALLOW_ORIGINS", "*").split(",") if o.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins or ["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(whatsapp_router(agent))
+app.include_router(voice_router(agent, demo_lock, ensure_ready=_ensure_ready, on_turn=_record_voice_turn))
 
 
 class ChatRequest(BaseModel):
@@ -109,7 +150,12 @@ async def health() -> dict:
         "mcp_tools_count": len(hub.tools_metadata),
         "ai_enabled": agent.deepseek.enabled,
         "ai_provider": agent.deepseek.provider,
+        "deepseek_configured": agent.deepseek.enabled,
         "twilio_configured": bool(os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN")),
+        "voice_configured": bool(
+            os.environ.get("TWILIO_AUTH_TOKEN")
+            and os.environ.get("VOICE_PUBLIC_BASE_URL", "").startswith("https://")
+        ),
         "demo_customer": os.environ.get("DEMO_CUSTOMER", ""),
     }
 
@@ -133,25 +179,8 @@ async def owner_dashboard() -> str:
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict:
     await _ensure_ready()
-    await sb.save_chat_message(req.customer, "user", req.message)
     res = await agent.handle_message(req.customer, req.message, req.quote_id)
-    await sb.save_chat_message(req.customer, "bot", res.get("reply", ""))
-    cust = res.get("customer")
-    if cust:
-        await sb.upsert_customer(
-            cust.get("phone", req.customer),
-            cust.get("name", req.customer),
-            int(cust.get("udhaar_balance_paise") or 0),
-        )
-    trace = res.get("mcp_trace", [])
-    if trace:
-        recent_mcp_traces[:0] = list(reversed(trace))
-        del recent_mcp_traces[40:]
-    bill = res.get("bill")
-    if bill and not bill.get("idempotent_replay"):
-        await sb.upsert_bill(bill, (cust or {}).get("phone", req.customer))
-        if bill.get("notification"):
-            await sb.save_notification(bill["notification"])
+    await _record_turn(req.customer, req.message, res, source="chat")
     return res
 
 

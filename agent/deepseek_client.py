@@ -99,7 +99,11 @@ class DeepSeekClient:
                         '"items": [{"raw": str, "query": str, "quantity": int, "is_memory_ref": bool}], '
                         '"reply": str (only for chitchat, warm 1-2 line Hinglish kirana uncle reply)}. '
                         "Rules: If user asks 'hai kya', 'available hai', 'milega kya' -> intent='availability_check'. "
-                        "If user wants to buy/add items -> intent='order'. Fix obvious spelling typos (e.g. 'brirannia'->'britannia') "
+                        "If user wants to buy/add items -> intent='order'. "
+                        "Always normalize query into lowercase English or Romanized Hinglish product words "
+                        "(e.g. maggi, doodh, bread, butter, good day, marie gold, parle g, moms magic, atta, chai, cheeni, coke, biscuit), "
+                        "even if the input is in Hindi Devanagari or misspelled. "
+                        "Fix obvious spelling typos (e.g. 'brirannia'->'britannia') "
                         "only if it matches a real product; NEVER map unrelated items like 'chocolate' to 'Coca-Cola'. "
                         "Never invent prices, stock, or totals. "
                         + (f"Store products: {catalog_hint}" if catalog_hint else "")

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -39,6 +41,8 @@ def format_paise(paise: int) -> str:
 
 def init_db(db_path: str | None = None, reset: bool = False) -> str:
     path = db_path or get_db_path()
+    if path != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = get_connection(path)
     cur = conn.cursor()
     cur.executescript(
@@ -616,3 +620,45 @@ def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if "udhaar_balance_paise" in d:
         d["udhaar_balance"] = round((d["udhaar_balance_paise"] or 0) / 100.0, 2)
     return d
+
+
+def record_owner_notification(
+    conn: sqlite3.Connection,
+    *,
+    kind: str,
+    title: str,
+    message: str,
+    bill_id: str | None = None,
+    amount: float | None = None,
+    customer_name: str | None = None,
+    payment_status: str | None = None,
+) -> dict[str, Any]:
+    """Insert an owner notification row within the caller's SQLite transaction."""
+    notif = {
+        "id": f"notif-{uuid.uuid4().hex[:8]}",
+        "kind": kind,
+        "title": title,
+        "message": message,
+        "bill_id": bill_id,
+        "amount": amount,
+        "customer_name": customer_name,
+        "payment_status": payment_status,
+        "created_at": time.time(),
+    }
+    conn.execute(
+        """INSERT INTO owner_notifications
+        (id, kind, title, message, bill_id, amount, customer_name, payment_status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            notif["id"],
+            notif["kind"],
+            notif["title"],
+            notif["message"],
+            notif["bill_id"],
+            notif["amount"],
+            notif["customer_name"],
+            notif["payment_status"],
+            notif["created_at"],
+        ),
+    )
+    return notif
