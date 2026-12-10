@@ -18,12 +18,12 @@ from xml.sax.saxutils import escape as xml_escape
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
 from agent.kirana_agent import KiranaAgent
 from agent.mcp_hub import MCPHub
-from db import supabase_sync as sb
+from db import supabase_sync as sb, udhaar_payments
 from db.store_db import get_connection, init_db, row_to_dict
 from voice import voice_router
 from whatsapp import whatsapp_router
@@ -203,6 +203,16 @@ def require_owner(request: Request) -> None:
         raise HTTPException(401, "Sign in to view the owner dashboard.")
 
 
+def _set_owner_session(response: Response, request: Request, password: str) -> Response:
+    payload = f"{int(time.time()) + OWNER_SESSION_AGE}.{secrets.token_hex(12)}"
+    response.set_cookie(
+        OWNER_SESSION_COOKIE, f"{payload}.{_owner_signature(password, payload)}",
+        max_age=OWNER_SESSION_AGE, httponly=True, samesite="strict", path="/api",
+        secure=request.url.hostname not in {"127.0.0.1", "localhost", "::1"},
+    )
+    return response
+
+
 @app.post("/api/owner/login")
 async def owner_login(req: OwnerLoginRequest, request: Request) -> Response:
     password = _owner_password()
@@ -210,14 +220,35 @@ async def owner_login(req: OwnerLoginRequest, request: Request) -> Response:
         raise HTTPException(503, "Owner login has not been configured.")
     if not hmac.compare_digest(req.password.encode(), password.encode()):
         raise HTTPException(401, "Incorrect password.")
-    payload = f"{int(time.time()) + OWNER_SESSION_AGE}.{secrets.token_hex(12)}"
-    response = JSONResponse({"signed_in": True}, headers={"Cache-Control": "no-store"})
-    response.set_cookie(
-        OWNER_SESSION_COOKIE, f"{payload}.{_owner_signature(password, payload)}",
-        max_age=OWNER_SESSION_AGE, httponly=True, samesite="strict", path="/api",
-        secure=request.url.hostname not in {"127.0.0.1", "localhost", "::1"},
+    return _set_owner_session(
+        JSONResponse({"signed_in": True}, headers={"Cache-Control": "no-store"}), request, password
     )
-    return response
+
+
+@app.get("/api/owner/access")
+async def owner_access(request: Request) -> Response:
+    headers = {"Cache-Control": "no-store"}
+    dashboard = RedirectResponse("/owner", status_code=303, headers=headers)
+    password = _owner_password()
+    if not password:
+        return PlainTextResponse(
+            "Owner access is not configured. Set KIRANA_OWNER_PASSWORD on the backend.",
+            status_code=503, headers=headers,
+        )
+
+    scheme, _, encoded = request.headers.get("Authorization", "").partition(" ")
+    try:
+        credentials = base64.b64decode(encoded, validate=True) if scheme.lower() == "basic" else b""
+    except ValueError:
+        credentials = b""
+    username, _, supplied = credentials.partition(b":")
+    if username == b"owner" and hmac.compare_digest(supplied, password.encode()):
+        return _set_owner_session(dashboard, request, password)
+
+    return PlainTextResponse(
+        "Enter owner as the username and your shop password.",
+        status_code=401, headers={**headers, "WWW-Authenticate": 'Basic realm="KiranaDesk owner", charset="UTF-8"'},
+    )
 
 
 @app.post("/api/owner/logout")
@@ -333,6 +364,7 @@ async def get_state(response: Response, customer: str = "9876543210") -> dict:
         "mcp_tools": hub.tools_metadata,
         "recent_mcp_traces": recent_mcp_traces,
         "notifications": merged_notifs,
+        "pending_udhaar_payments": udhaar_payments.pending_payments(),
         "all_customers": merged_customers,
         "chat_history": chat_history,
         "inventory": inv.get("products", []),
@@ -415,6 +447,71 @@ async def send_draft(draft_id: str) -> dict:
         return await hub.call_tool("mark_draft_sent", {"draft_id": draft_id})
 
 
+class UdhaarPaymentRequest(BaseModel):
+    customer: str
+    amount_paise: int
+    reference: str
+
+
+class UdhaarReviewRequest(BaseModel):
+    reference: str = ""
+    approve: bool = True
+
+
+def _udhaar_upi_id() -> str:
+    value = os.getenv("KIRANA_UPI_ID", "").strip()
+    return value if re.fullmatch(r"[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,64}", value) else ""
+
+
+@app.get("/api/payments/udhaar/balance")
+async def udhaar_balance(response: Response, customer: str) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    await _ensure_ready()
+    result = await hub.call_tool("get_customer_profile", {"identifier": customer})
+    profile = result.get("customer") or {}
+    return {
+        "amount_paise": profile.get("udhaar_balance_paise") or 0,
+        "upi_id": _udhaar_upi_id(),
+        "pending": bool(profile and udhaar_payments.is_pending(profile["id"])),
+    }
+
+
+@app.post("/api/payments/udhaar/submit")
+async def submit_udhaar_payment(req: UdhaarPaymentRequest) -> dict:
+    if not _udhaar_upi_id():
+        raise HTTPException(503, "Online Udhaar payment is not set up. Ask the shopkeeper.")
+    reference = req.reference.strip().upper()
+    if req.amount_paise <= 0 or not re.fullmatch(r"[A-Z0-9]{6,32}", reference):
+        raise HTTPException(422, "Enter a valid UPI transaction reference.")
+    await _ensure_ready()
+    profile = await hub.call_tool("get_customer_profile", {"identifier": req.customer})
+    if not profile.get("found"):
+        raise HTTPException(404, "Customer not found.")
+    payment = udhaar_payments.submit_payment(profile["customer"]["id"], req.amount_paise, reference)
+    notification = payment.pop("notification", None)
+    if notification:
+        await sb.save_notification(notification)
+    return payment
+
+
+@app.post("/api/payments/udhaar/{payment_id}/review", dependencies=[Depends(require_owner)])
+async def review_udhaar_payment(payment_id: str, req: UdhaarReviewRequest) -> dict:
+    await _ensure_ready()
+    result = udhaar_payments.review_payment(payment_id, req.reference.strip().upper(), req.approve)
+    notification = result.pop("notification", None)
+    customer = result.pop("customer", None)
+    bills = result.pop("bills", [])
+    if customer:
+        await sb.upsert_customer(customer["phone"], customer["name"], customer["udhaar_balance_paise"])
+        for bill in bills:
+            await sb.upsert_bill({
+                **bill, "bill_id": bill["id"], "customer_name": customer["name"], "items": bill["items_json"],
+            }, customer["phone"])
+    if notification:
+        await sb.save_notification(notification)
+    return result
+
+
 class PaymentOrderRequest(BaseModel):
     bill_id: str
     fulfillment: str = "pickup"
@@ -436,6 +533,7 @@ async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
             "payment_mode": mode_label,
             "status": "paid",
             "add_to_udhaar": False,
+            "allow_udhaar_payment": False,
         },
         trace=trace,
     )

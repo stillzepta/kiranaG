@@ -278,6 +278,7 @@ def set_bill_payment(
     payment_mode: str,
     status: str = "paid",
     add_to_udhaar: bool = False,
+    allow_udhaar_payment: bool = True,
 ) -> dict:
     """Record a manual payment or move an unpaid invoice to the customer's Udhaar."""
     if status not in ("paid", "udhaar", "takeaway_packing") or add_to_udhaar != (status == "udhaar"):
@@ -318,6 +319,10 @@ def set_bill_payment(
             conn.execute("ROLLBACK")
             conn.close()
             return {"success": False, "error": "This bill already has a recorded payment status"}
+        if b.get("status") == "udhaar" and not allow_udhaar_payment:
+            conn.execute("ROLLBACK")
+            conn.close()
+            return {"success": False, "error": "Pay this bill from the Udhaar balance."}
         if b.get("status") == "udhaar":
             conn.execute(
                 """UPDATE customers SET udhaar_balance_paise = MAX(0, udhaar_balance_paise - ?)
