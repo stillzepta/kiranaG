@@ -15,6 +15,7 @@
       --green: #174d37;
     }
     * { box-sizing: border-box; }
+    #udhaarReviewList[hidden] { display: none; }
     body { margin: 0; }
     header { background: var(--green); color: white; }
     .wrap { max-width: 960px; margin: auto; padding: 20px clamp(14px, 4vw, 32px); }
@@ -67,6 +68,11 @@
     #status { min-height: 26px; margin: 8px 0; }
     .error { color: #8a261c; }
     .demo { margin-top: 24px; }
+    .owner-login { width: min(100% - 28px, 400px); margin: 28px auto; }
+    .owner-login form { display: grid; gap: 10px; }
+    .owner-login h2 { margin-bottom: 10px; }
+    #ownerLoginStatus { min-height: 24px; }
+
     @media (max-width: 560px) {
       nav { grid-template-columns: repeat(2, 1fr); }
       .summary button { font-size: 14px; padding: 8px; }
@@ -88,10 +94,21 @@
   <header>
     <div class="wrap row">
       <div><h1>Sharma Kirana</h1><p>Dukaan ka hisaab · Shop manager</p></div>
-      <a class="link-button" href="/customer">Open customer chat</a>
     </div>
   </header>
-  <main class="wrap">
+  <section id="ownerLogin" class="card owner-login" aria-labelledby="ownerLoginTitle">
+    <h2 id="ownerLoginTitle">Shopkeeper sign-in</h2>
+    <form id="ownerLoginForm">
+      <label for="ownerPassword">Password</label>
+      <input id="ownerPassword" type="password" maxlength="256" autocomplete="current-password" required>
+      <button class="primary" type="submit">Sign in</button>
+      <p id="ownerLoginStatus" class="error" role="status"></p>
+    </form>
+  </section>
+  <main class="wrap" id="ownerDashboard" hidden>
+    <div class="row" style="justify-content:flex-end;margin-bottom:12px;">
+      <button type="button" id="ownerLogout">Sign out</button>
+    </div>
     <div class="summary" aria-label="Shop overview">
       <button type="button" data-tab="stock" data-low="true"><strong id="lowCount">—</strong> Need stock</button>
       <button type="button" data-tab="bills"><strong id="billCount">—</strong> Recent bills</button>
@@ -104,7 +121,6 @@
       </div>
       <div class="row" style="gap:8px;">
         <button type="button" id="soundToggle" style="background:#064e3b;color:#fff;border-color:#10b981;">🔔 Sound: ON</button>
-        <button type="button" data-tab="bills">See orders</button>
         <button type="button" id="clearAlertsBtn" style="background:#052e16;color:#bbf7d0;border-color:#22c55e;">Dismiss</button>
       </div>
     </div>
@@ -120,6 +136,24 @@
     </div>
     <p id="status" class="muted" role="status">Loading shop details…</p>
 
+    <section id="udhaarReviewList" class="list" aria-label="Udhaar payments to check" hidden></section>
+    <dialog id="udhaarReviewDialog" class="card" style="width:min(400px, 94vw);margin:auto;">
+      <form id="udhaarReviewForm" style="display:grid;">
+        <h3>Check Udhaar payment</h3>
+        <p id="udhaarReviewInfo"></p>
+        <label for="udhaarReviewReference">Reference shown in your UPI account</label>
+        <input id="udhaarReviewReference" required maxlength="32" autocomplete="off">
+        <label for="udhaarOwnerCode">Owner payment code</label>
+        <input id="udhaarOwnerCode" type="password" required autocomplete="off">
+        <p id="udhaarReviewStatus" role="status"></p>
+        <div class="actions">
+          <button class="primary" value="verify">Verify payment</button>
+          <button value="reject" formnovalidate>Reject</button>
+          <button type="button" id="closeUdhaarReview">Close</button>
+        </div>
+      </form>
+    </dialog>
+
     <section id="stockPanel" aria-label="Stock">
       <div class="row">
         <input type="search" id="stockSearch" aria-label="Search products" placeholder="Find Maggi, milk, biscuits…">
@@ -127,10 +161,7 @@
       </div>
       <div id="stockList" class="list"></div>
     </section>
-    <section id="billsPanel" aria-label="Bills" hidden>
-      <div id="orderFeed" class="list" aria-label="Recent order and payment alerts"></div>
-      <div id="billList" class="list"></div>
-    </section>
+    <section id="billsPanel" aria-label="Bills" hidden><div id="billList" class="list"></div></section>
     <section id="suppliersPanel" aria-label="Supplier messages" hidden>
       <div class="row">
         <p class="muted">Edit, save, or copy a message to send to your supplier.</p>
@@ -146,11 +177,6 @@
       </form>
       <div id="customerList" class="list"></div>
     </section>
-    <details class="demo">
-      <summary>Demo and technical tools</summary>
-      <button type="button" id="resetButton">Reset demo data</button>
-      <div id="traceList" class="list"></div>
-    </details>
   </main>
   <script>
     const byId = id => document.getElementById(id);
@@ -168,7 +194,6 @@
     let busy = false;
     let soundOn = true;
     const seenNotifs = new Set();
-    const dismissals = new Set();
     const openBills = new Set();
     const edits = new Map();
 
@@ -193,14 +218,13 @@
 
     function updateNotifications(notifs) {
       const banner = byId('orderAlertBanner');
-      notifs = (notifs || []).filter(note => !dismissals.has(note.id));
-      if (!notifs.length) {
+      if (!notifs || !notifs.length) {
         banner.hidden = true;
         return;
       }
       const latest = notifs[0];
       byId('alertTitle').textContent = `🔔 ${latest.title}`;
-      byId('alertBody').textContent = [latest.message, latest.bill ? paymentLabel(latest.bill) : latest.payment_status].filter(Boolean).join(' · ');
+      byId('alertBody').textContent = `${latest.message} (${notifs.length} alert${notifs.length > 1 ? 's' : ''})`;
       banner.hidden = false;
 
       let hasNew = false;
@@ -218,45 +242,64 @@
       }
     }
 
-    function paymentLabel(bill) {
-      if (bill.status === 'paid') return 'Paid';
-      if (bill.status === 'udhaar') return 'Udhaar · Pay later';
-      if (bill.status === 'takeaway_packing') return 'Pickup · Payment pending';
-      return 'Payment pending';
-    }
-
-    function billCard(bill, open = false) {
-      const items = bill.items_json || bill.items || [];
-      const details = [bill.customer_name, bill.customer_phone, bill.created_at &&
-        new Date(bill.created_at).toLocaleString('en-IN', {dateStyle:'medium', timeStyle:'short'})].filter(Boolean);
-      return `<article class="card"><div class="row">
-        <div><h3>${escape(bill.id)}</h3><p class="muted">${escape(details.join(' · '))}</p></div>
-        <div><strong>${money(bill.total ?? bill.total_paise / 100)}</strong><br>
-          <span class="tag ${bill.status === 'paid' ? '' : 'low'}">${paymentLabel(bill)}</span></div>
-      </div>
-      ${bill.status === 'paid' || bill.status === 'udhaar' ? `<p class="muted">${escape(bill.payment_mode)}</p>` : ''}
-      <details ${open ? 'open' : ''}><summary>Order items</summary><ul>${items.map(item =>
-        `<li>${escape(item.name)} × ${escape(item.qty ?? item.quantity)} · ${money(item.line_total ?? item.line_total_paise / 100)}</li>`
-      ).join('')}</ul></details></article>`;
-    }
-
-    function replaceIfChanged(id, markup) {
-      const panel = byId(id);
-      if (panel.lastMarkup !== markup) {
-        panel.innerHTML = markup;
-        panel.lastMarkup = markup;
-      }
-    }
-
     function status(message, error = false) {
       byId('status').textContent = message;
       byId('status').classList.toggle('error', error);
     }
 
+    let signedIn = false;
+
+    function showOwnerDashboard(visible) {
+      signedIn = visible;
+      byId('ownerDashboard').hidden = !visible;
+      byId('ownerLogin').hidden = visible;
+      if (!visible) {
+        state = null;
+        if (udhaarReview.open) udhaarReview.close();
+      }
+    }
+
+    byId('ownerLoginForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = event.submitter;
+      const password = byId('ownerPassword');
+      const message = byId('ownerLoginStatus');
+      button.disabled = true;
+      message.textContent = '';
+      try {
+        const response = await fetch('/api/owner/login', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({password: password.value})
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Could not sign in.');
+        password.value = '';
+        await refresh();
+      } catch (error) {
+        message.textContent = error.message || 'Could not sign in. Try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    byId('ownerLogout').addEventListener('click', async () => {
+      try {
+        const response = await fetch('/api/owner/logout', {method: 'POST'});
+        if (!response.ok) throw new Error();
+        window.location.reload();
+      } catch {
+        status('Could not sign out. Try again.', true);
+      }
+    });
+
     async function request(url, body) {
       const response = await fetch(url, body === undefined ? {cache: 'no-store'} : {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
       });
+      if (response.status === 401) {
+        showOwnerDashboard(false);
+        throw new Error('Sign in to view the owner dashboard.');
+      }
       if (!response.ok) throw new Error('Could not reach the shop. Try Refresh.');
       const data = await response.json();
       if (data.success === false || data.error) throw new Error(data.error || 'Could not save. Try again.');
@@ -279,21 +322,76 @@
     }
 
     async function refresh(message = 'Shop details updated.') {
-      state = await request('/api/state?customer=' + encodeURIComponent(customer));
-      updateSummary();
-      updateNotifications(state.notifications);
+      state = await request('/api/owner/state?customer=' + encodeURIComponent(customer));
+      showOwnerDashboard(true);
+      byId('lowCount').textContent = state.low_stock.length;
+      byId('billCount').textContent = state.bills.length;
+      byId('draftCount').textContent = state.drafts.filter(draft => draft.status === 'draft').length;
+      updateNotifications(state.notifications || []);
       render();
       status(message);
     }
 
-    function updateSummary() {
-      byId('lowCount').textContent = state.low_stock.length;
-      byId('billCount').textContent = state.bills.length;
-      byId('draftCount').textContent = state.drafts.filter(draft => draft.status === 'draft').length;
+    let reviewingPayment = null;
+    const udhaarReview = byId('udhaarReviewDialog');
+    const udhaarReviewStatus = byId('udhaarReviewStatus');
+
+    function renderUdhaarPayments() {
+      const panel = byId('udhaarReviewList');
+      const payments = state.pending_udhaar_payments || [];
+      panel.hidden = payments.length === 0;
+      const markup = payments.length ? '<h3>Udhaar payments to check</h3>' + payments.map(payment =>
+        `<article class="card row"><div><strong>${escape(payment.customer_name)}</strong>
+          <p>${money(payment.amount_paise / 100)} · Reference ending ${escape(payment.reference_suffix)}</p>
+        </div><button class="primary" data-udhaar-payment="${escape(payment.id)}">Check payment</button></article>`
+      ).join('') : '';
+      if (panel.lastMarkup !== markup) {
+        panel.innerHTML = markup;
+        panel.lastMarkup = markup;
+      }
     }
+
+    byId('udhaarReviewList').addEventListener('click', event => {
+      const button = event.target.closest('[data-udhaar-payment]');
+      reviewingPayment = (state?.pending_udhaar_payments || []).find(payment => payment.id === button?.dataset.udhaarPayment);
+      if (!reviewingPayment) return;
+      byId('udhaarReviewForm').reset();
+      udhaarReviewStatus.textContent = '';
+      byId('udhaarReviewInfo').textContent = `Check ${money(reviewingPayment.amount_paise / 100)} in your UPI account before verifying.`;
+      udhaarReview.showModal();
+    });
+    byId('closeUdhaarReview').onclick = () => udhaarReview.close();
+    byId('udhaarReviewForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!reviewingPayment) return;
+      const token = byId('udhaarOwnerCode').value.trim();
+      if (!token) {
+        udhaarReviewStatus.textContent = 'Enter the owner payment code.';
+        return;
+      }
+      const button = event.submitter;
+      const approve = button.value === 'verify';
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/payments/udhaar/' + encodeURIComponent(reviewingPayment.id) + '/review', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'X-Owner-Payment-Token': token},
+          body: JSON.stringify({approve, reference: byId('udhaarReviewReference').value})
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || result.detail || 'Could not save.');
+        udhaarReview.close();
+        await refresh(result.status === 'verified' ? 'Udhaar payment verified.' : 'Payment claim rejected.');
+      } catch (error) {
+        udhaarReviewStatus.textContent = error.message || 'Could not save. Try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     function render() {
       if (!state) return;
+      renderUdhaarPayments();
 
       if (activeTab === 'stock') {
         const query = byId('stockSearch').value.trim().toLowerCase();
@@ -315,15 +413,19 @@
       }
 
       if (activeTab === 'bills') {
-        const notes = state.notifications || [];
-        replaceIfChanged('orderFeed', notes.length ? `<h3>Order and payment alerts</h3>
-          ${notes.slice(0, 8).map((note, index) => `<article class="card">
-            <h3>${escape(note.title)}</h3><p>${escape(note.message)}</p>
-            ${note.bill ? billCard(note.bill, index === 0) : `<p>${escape(note.payment_status)}</p>`}
-          </article>`).join('')}` : '');
-        replaceIfChanged('billList', '<h3>Recent bills</h3>' + (state.bills.map(bill =>
-          billCard(bill)
-        ).join('') || '<p class="card">No bills yet.</p>'));
+        byId('billList').innerHTML = state.bills.map(bill => {
+          const isOpen = openBills.has(bill.id) ? 'open' : '';
+          const items = bill.items_json || bill.items || [];
+          const bodyHtml = items.length
+            ? `<ul>${items.map(item =>
+                `<li>${escape(item.name)} × ${escape(item.qty)} · ${money(item.line_total ?? item.line_total_paise / 100)}</li>`
+              ).join('')}</ul>`
+            : `<pre>${escape(bill.receipt_text || 'No item details recorded.')}</pre>`;
+          return `<article class="card"><div class="row">
+            <div><h3>${escape(bill.id)}</h3><p class="muted">${escape(bill.customer_name || bill.customer_phone || 'Customer')} · ${escape(bill.payment_mode || 'UPI/Cash')}</p></div>
+            <strong>${money(bill.total)}</strong>
+          </div><details data-bill="${escape(bill.id)}" ${isOpen}><summary>View items (${items.length})</summary>${bodyHtml}</details></article>`;
+        }).join('') || '<p class="card">No bills yet.</p>';
       }
 
       if (activeTab === 'suppliers') {
@@ -342,30 +444,18 @@
         const profile = state.customer;
         const allCusts = state.all_customers || [];
         const listHtml = allCusts.map(c => `
-          <button type="button" data-phone="${escape(c.phone)}"
+          <button type="button" onclick="customer='${escape(c.phone)}'; byId('customerPhone').value='${escape(c.phone)}'; refresh();"
             style="text-align:left;display:flex;justify-content:space-between;width:100%;margin-bottom:6px;">
             <span><strong>${escape(c.name)}</strong> (${escape(c.phone)})</span>
             <span>Udhaar: <strong>${money(c.udhaar_balance || 0)}</strong></span>
           </button>`).join('');
-        const phone = String(profile?.phone || '').replace(/[ ()-]/g, '');
-        const call = /^\+?[0-9]{10,15}$/.test(phone)
-          ? `<a class="link-button" href="tel:${escape(phone)}">Call customer</a>`
-          : '';
-        const detailHtml = profile ? `<article class="card"><div class="row"><h3>${escape(profile.name)} · Udhaar: ${money(profile.udhaar_balance || 0)}</h3>${call}</div>
+        const detailHtml = profile ? `<article class="card"><h3>${escape(profile.name)} · Udhaar: ${money(profile.udhaar_balance || 0)}</h3>
           ${state.customer_history.length ? `<ul>${state.customer_history.map(item =>
             `<li>${escape(item.product_name)} × ${escape(item.quantity)} · ${money(item.unit_price)}</li>`
           ).join('')}</ul>` : '<p>No purchases yet.</p>'}</article>`
           : '<p class="card">Select a customer above or enter a phone number.</p>';
-        const ledger = (state.customer_bills || []).map(bill => billCard(bill)).join('');
-        replaceIfChanged('customerList', detailHtml + (profile ?
-          '<h3>Customer bills</h3>' + (ledger || '<p class="card">No bills for this customer yet.</p>') : '') +
-          (allCusts.length ? `<div class="card"><h3>All customers</h3>${listHtml}</div>` : ''));
+        byId('customerList').innerHTML = detailHtml + (allCusts.length ? `<div class="card"><h3>All Customers</h3>${listHtml}</div>` : '');
       }
-
-      byId('traceList').innerHTML = (state.recent_mcp_traces || []).slice(0, 10).map(trace =>
-        `<details class="card"><summary>${escape(trace.server)} · ${escape(trace.tool)}</summary>
-          <pre>${escape(JSON.stringify(trace.result, null, 2))}</pre></details>`
-      ).join('');
     }
 
     document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {
@@ -433,14 +523,6 @@
       customer = byId('customerPhone').value.trim();
       run(event.submitter, () => refresh());
     });
-    byId('resetButton').addEventListener('click', event => {
-      if (!window.confirm('Clear demo sales and restore the original stock?')) return;
-      run(event.currentTarget, async () => {
-        await request('/api/reset', {});
-        edits.clear();
-        await refresh('Demo data reset.');
-      });
-    });
     byId('soundToggle').addEventListener('click', () => {
       soundOn = !soundOn;
       byId('soundToggle').textContent = soundOn ? '🔔 Sound: ON' : '🔕 Sound: OFF';
@@ -448,32 +530,20 @@
         Notification.requestPermission().catch(() => {});
       }
     });
-    byId('clearAlertsBtn').addEventListener('click', () => {
-      for (const note of state?.notifications || []) dismissals.add(note.id);
+    byId('clearAlertsBtn').addEventListener('click', () => run(byId('clearAlertsBtn'), async () => {
+      await request('/api/notifications/clear', {});
       byId('orderAlertBanner').hidden = true;
-    });
-    byId('customerList').addEventListener('click', event => {
-      const button = event.target.closest('[data-phone]');
-      if (!button || busy) return;
-      customer = button.dataset.phone;
-      byId('customerPhone').value = customer;
-      run(button, () => refresh());
-    });
-    run(null, () => refresh());
-    setInterval(async () => {
-      if (busy || document.hidden) return;
-      busy = true;
-      try {
-        state = await request('/api/state?customer=' + encodeURIComponent(customer));
-        updateSummary();
-        updateNotifications(state.notifications);
-        if (activeTab === 'bills' || activeTab === 'customers') render();
-      } catch {
-        // Keep the last visible data. Refresh lets the owner retry immediately.
-      } finally {
-        busy = false;
+      await refresh('Alerts cleared.');
+    }));
+    refresh().catch(() => {});
+    setInterval(() => {
+      if (signedIn && !busy && !document.hidden && document.activeElement?.tagName !== 'TEXTAREA') {
+        refresh().then(updateFromState).catch(() => {});
       }
     }, 3000);
+    function updateFromState() {
+      if (state && state.notifications) updateNotifications(state.notifications);
+    }
   </script>
 </body>
 </html>
