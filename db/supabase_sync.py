@@ -148,16 +148,20 @@ async def upsert_bill(bill: dict[str, Any], customer_phone: str) -> None:
         pass
 
 
-async def fetch_bills(limit: int = 20) -> list[dict[str, Any]]:
+async def fetch_bills(limit: int = 20, *, customer_phone: str | None = None) -> list[dict[str, Any]]:
     if not is_enabled():
         return []
     url, _ = _config()
+    params = {"order": "created_at.desc", "limit": str(limit)}
+    if customer_phone is not None:
+        phone = "".join(ch for ch in customer_phone if ch.isdigit())[-10:] or customer_phone
+        params["customer_phone"] = f"eq.{phone}"
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.get(
                 f"{url}/rest/v1/kirana_bills",
                 headers=_headers("return=representation"),
-                params={"order": "created_at.desc", "limit": str(limit)},
+                params=params,
             )
             if resp.status_code == 200:
                 return resp.json()
