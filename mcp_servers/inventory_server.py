@@ -20,8 +20,6 @@ def search_product(query: str) -> dict:
     """Search products by English or Hinglish name, brand, category, or alias (e.g. 'doodh', 'maggi', 'biscuit')."""
     init_db()
     q = query.strip().lower()
-    if not q:
-        return {"query": query, "count": 0, "ambiguous": False, "matches": []}
     conn = get_connection()
     rows = conn.execute("SELECT * FROM products").fetchall()
     conn.close()
@@ -164,8 +162,7 @@ def get_low_stock_products() -> dict:
 def suggest_alternatives(product_id: str, quantity: int = 1) -> dict:
     """Suggest in-stock substitute products when a requested item is unavailable."""
     init_db()
-    if quantity < 1:
-        return {"found": False, "alternatives": [], "error": "Quantity must be positive"}
+    req_qty = max(1, int(quantity))
     conn = get_connection()
     row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
     if not row:
@@ -178,9 +175,7 @@ def suggest_alternatives(product_id: str, quantity: int = 1) -> dict:
 
     # Keep the catalog's preferred substitute order, then consider other items
     # in the same category that can fulfil the entire requested quantity.
-    for sub_id in dict.fromkeys(sub_ids):
-        if sub_id == product_id:
-            continue
+    for sub_id in sub_ids:
         candidate = conn.execute(
             "SELECT * FROM products WHERE id = ? AND category = ? AND stock >= ?",
             (sub_id, target["category"], quantity),
@@ -188,8 +183,8 @@ def suggest_alternatives(product_id: str, quantity: int = 1) -> dict:
         if candidate:
             alternatives.append(row_to_dict(candidate))
     cat_rows = conn.execute(
-        "SELECT * FROM products WHERE category = ? AND id != ? AND stock >= ? ORDER BY ABS(price_paise - ?) ASC, id",
-        (target["category"], product_id, quantity, target["price_paise"]),
+        "SELECT * FROM products WHERE category = ? AND id != ? AND stock >= ? ORDER BY ABS(price - ?) ASC, id",
+        (target["category"], product_id, quantity, target["price"]),
     ).fetchall()
     preferred_ids = {item["id"] for item in alternatives}
     alternatives.extend(row_to_dict(row) for row in cat_rows if row["id"] not in preferred_ids)
@@ -197,7 +192,7 @@ def suggest_alternatives(product_id: str, quantity: int = 1) -> dict:
     conn.close()
     return {
         "found": True,
-        "min_quantity": quantity,
+        "min_quantity": req_qty,
         "unavailable_product": {
             "id": target["id"],
             "name": target["name"],

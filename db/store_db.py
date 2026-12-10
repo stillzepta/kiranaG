@@ -120,26 +120,66 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
             updated_at TEXT NOT NULL,
             FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
         );
+
+        CREATE TABLE IF NOT EXISTS carts (
+            id TEXT PRIMARY KEY,
+            customer_id TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL DEFAULT 'active',
+            items_json TEXT NOT NULL DEFAULT '[]',
+            quote_id TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            last_activity_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (customer_id) REFERENCES customers(id)
+        );
         """
     )
 
-    try:
-        cur.execute("BEGIN IMMEDIATE")
-        # This database is the demo store. Reset its data in one transaction so
-        # connected MCP servers never observe a partially recreated database.
-        if reset:
-            for table in ("checkout_receipts", "customer_purchases", "bills", "supplier_drafts", "products", "customers", "suppliers"):
-                cur.execute(f"DELETE FROM {table}")
-            cur.execute("DELETE FROM sqlite_sequence WHERE name = 'customer_purchases'")
+    # Migrate databases created by the original rupee-valued schema.
+    product_cols = {r["name"] for r in cur.execute("PRAGMA table_info(products)").fetchall()}
+    if "price_paise" not in product_cols:
+        cur.execute("ALTER TABLE products ADD COLUMN price_paise INTEGER")
+        cur.execute("UPDATE products SET price_paise = CAST(ROUND(price * 100) AS INTEGER)")
+    purchase_cols = {r["name"] for r in cur.execute("PRAGMA table_info(customer_purchases)").fetchall()}
+    if "unit_price_paise" not in purchase_cols:
+        cur.execute("ALTER TABLE customer_purchases ADD COLUMN unit_price_paise INTEGER")
+        cur.execute("UPDATE customer_purchases SET unit_price_paise = CAST(ROUND(unit_price * 100) AS INTEGER)")
+    bill_cols = {r["name"] for r in cur.execute("PRAGMA table_info(bills)").fetchall()}
+    for name, ddl in (
+        ("checkout_id", "TEXT"),
+        ("subtotal_paise", "INTEGER"),
+        ("discount_paise", "INTEGER DEFAULT 0"),
+        ("total_paise", "INTEGER"),
+        ("receipt_text", "TEXT DEFAULT ''"),
+    ):
+        if name not in bill_cols:
+            cur.execute(f"ALTER TABLE bills ADD COLUMN {name} {ddl}")
+    cur.execute("UPDATE bills SET subtotal_paise=CAST(ROUND(subtotal*100) AS INTEGER) WHERE subtotal_paise IS NULL")
+    cur.execute("UPDATE bills SET discount_paise=CAST(ROUND(discount*100) AS INTEGER) WHERE discount_paise IS NULL")
+    cur.execute("UPDATE bills SET total_paise=CAST(ROUND(total*100) AS INTEGER) WHERE total_paise IS NULL")
+    customer_cols = {r["name"] for r in cur.execute("PRAGMA table_info(customers)").fetchall()}
+    if "udhaar_balance_paise" not in customer_cols:
+        cur.execute("ALTER TABLE customers ADD COLUMN udhaar_balance_paise INTEGER DEFAULT 0")
+        cur.execute("UPDATE customers SET udhaar_balance_paise=CAST(ROUND(udhaar_balance*100) AS INTEGER)")
+    draft_cols = {r["name"] for r in cur.execute("PRAGMA table_info(supplier_drafts)").fetchall()}
+    if "updated_at" not in draft_cols:
+        cur.execute("ALTER TABLE supplier_drafts ADD COLUMN updated_at TEXT")
+        cur.execute("UPDATE supplier_drafts SET updated_at=created_at WHERE updated_at IS NULL")
 
-        # Seed only if empty
-        existing = cur.execute("SELECT COUNT(*) FROM products").fetchone()[0]
-        if existing == 0:
-            _seed_data(cur)
+    # This database is the demo store. Reset its data in one transaction so
+    # connected MCP servers never observe a partially recreated database.
+    if reset:
+        for table in ("checkout_receipts", "customer_purchases", "bills", "supplier_drafts", "carts", "products", "customers", "suppliers"):
+            cur.execute(f"DELETE FROM {table}")
+        cur.execute("DELETE FROM sqlite_sequence WHERE name = 'customer_purchases'")
 
-        conn.commit()
-    finally:
-        conn.close()
+    # Seed only if empty
+    existing = cur.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+    if existing == 0:
+        _seed_data(cur)
+
+    conn.close()
     return path
 
 
@@ -183,9 +223,9 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "noodles",
             "packet",
             1400,
-            8,
+            18,
             6,
-            json.dumps(["maggi", "maggie", "masala maggi", "noodles", "2 minute noodles"]),
+            json.dumps(["maggi", "maggie", "magi", "masala maggi", "noodles", "2 minute noodles"]),
             json.dumps(["prod_yippee", "prod_topramen"]),
             "sup_fmcg",
         ),
@@ -315,7 +355,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             1000,
             25,
             8,
-            json.dumps(["parle g", "parle-g", "parleg", "glucose biscuit"]),
+            json.dumps(["parle g", "parle-g", "parleg", "parleji", "glucose biscuit"]),
             json.dumps(["prod_goodday", "prod_moms_magic"]),
             "sup_fmcg",
         ),
@@ -385,12 +425,21 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "sup_beverages",
         ),
     ]
-    cur.executemany(
-        """INSERT INTO products
-        (id, name, brand, category, unit, price_paise, stock, low_stock_threshold, aliases, substitute_ids, supplier_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        products,
-    )
+    if "price" in {r["name"] for r in cur.execute("PRAGMA table_info(products)").fetchall()}:
+        legacy_products = [p[:5] + (p[5] / 100, p[5]) + p[6:] for p in products]
+        cur.executemany(
+            """INSERT INTO products
+            (id, name, brand, category, unit, price, price_paise, stock, low_stock_threshold, aliases, substitute_ids, supplier_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            legacy_products,
+        )
+    else:
+        cur.executemany(
+            """INSERT INTO products
+            (id, name, brand, category, unit, price_paise, stock, low_stock_threshold, aliases, substitute_ids, supplier_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            products,
+        )
 
     now = datetime.now()
     customers = [
@@ -477,17 +526,22 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             (now - timedelta(days=5)).isoformat(),
         ),
     ]
-    cur.executemany(
-        """INSERT INTO customer_purchases
-        (customer_id, bill_id, product_id, product_name, category, quantity, unit_price_paise, purchased_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        past_purchases,
-    )
+    if "unit_price" in {r["name"] for r in cur.execute("PRAGMA table_info(customer_purchases)").fetchall()}:
+        cur.executemany(
+            """INSERT INTO customer_purchases
+            (customer_id, bill_id, product_id, product_name, category, quantity, unit_price, unit_price_paise, purchased_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            [p[:6] + (p[6] / 100, p[6]) + p[7:] for p in past_purchases],
+        )
+    else:
+        cur.executemany(
+            """INSERT INTO customer_purchases
+            (customer_id, bill_id, product_id, product_name, category, quantity, unit_price_paise, purchased_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            past_purchases,
+        )
 
-    cur.execute(
-        """INSERT INTO bills (id, checkout_id, customer_id, items_json, subtotal_paise, discount_paise, total_paise, payment_mode, status, receipt_text, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (
+    bill_values = (
             "BILL-1001",
             "seed-bill-1001",
             "cust_rahul",
@@ -502,8 +556,16 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "paid",
             "🧾 *Sharma Kirana Store — BILL-1001*\nCustomer: Rahul Sharma\n\n1. Maggi 2-Minute Masala Noodles (70g) × 4 = ₹56\n2. Britannia Good Day Butter Biscuit (75g) × 2 = ₹40\n\n*Total: ₹96* (UPI)",
             (now - timedelta(days=4)).isoformat(),
-        ),
-    )
+        )
+    if "subtotal" in {r["name"] for r in cur.execute("PRAGMA table_info(bills)").fetchall()}:
+        cur.execute("""INSERT INTO bills
+            (id, checkout_id, customer_id, items_json, subtotal, discount, total, subtotal_paise, discount_paise, total_paise, payment_mode, status, receipt_text, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (bill_values[0], bill_values[1], bill_values[2], bill_values[3], 96.0, 0.0, 96.0, *bill_values[4:]))
+    else:
+        cur.execute("""INSERT INTO bills
+            (id, checkout_id, customer_id, items_json, subtotal_paise, discount_paise, total_paise, payment_mode, status, receipt_text, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", bill_values)
 
 
 def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:

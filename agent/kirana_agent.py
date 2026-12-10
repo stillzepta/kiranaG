@@ -1,405 +1,136 @@
-"""Kirana Store Agent orchestrating Inventory, Billing, Customer Memory & Supplier MCP servers."""
-
+"""Conversational Kirana agent with persistent carts and MCP-authoritative checkout."""
 from __future__ import annotations
-
-import re
-import uuid
+import json, re, uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
-
-from agent.hinglish_nlu import ParsedIntent, ParsedItem, parse_message
+from agent.deepseek_client import DeepSeekClient
+from agent.hinglish_nlu import ParsedItem, parse_message
 from agent.mcp_hub import MCPHub
+from db.store_db import get_connection, init_db
 
-
-def _fmt_paise(paise: int) -> str:
-    rupees, rem = divmod(int(paise), 100)
-    return f"₹{rupees}" if rem == 0 else f"₹{rupees}.{rem:02d}"
-
+def _now(): return datetime.now()
+def _fmt(paise: int) -> str: return f"₹{int(paise)/100:.2f}".rstrip("0").rstrip(".")
 
 @dataclass
 class PendingOrder:
     customer_id: str
     customer_name: str
-    ready_items: list[dict[str, Any]] = field(default_factory=list)
-    missing_items: list[dict[str, Any]] = field(default_factory=list)
     quote_id: str = ""
     quote_items: list[dict[str, Any]] = field(default_factory=list)
-    # Each missing_item: {"requested_name", "product_id", "qty", "reason", "alternatives": [...]}
+    missing_items: list[dict[str, Any]] = field(default_factory=list)
+    cart_id: str = ""
+    last_activity_at: str = ""
 
+CartSession = PendingOrder
 
 class KiranaAgent:
-    """Conversational AI agent for a neighbourhood kirana store backed by 4 MCP servers."""
-
     def __init__(self, hub: MCPHub) -> None:
         self.hub = hub
         self.pending_orders: dict[str, PendingOrder] = {}
         self.pending_recall: dict[str, dict[str, Any]] = {}
+        self.deepseek = DeepSeekClient()
+        init_db()
 
     def reset_state(self) -> None:
-        self.pending_orders.clear()
-        self.pending_recall.clear()
+        self.pending_orders.clear(); self.pending_recall.clear()
+
+    def _load_cart(self, customer_id: str):
+        init_db(); conn = get_connection()
+        row = conn.execute("SELECT * FROM carts WHERE customer_id=? AND status='active'", (customer_id,)).fetchone()
+        if not row:
+            conn.close(); return None
+        if datetime.fromisoformat(row["expires_at"]) <= _now():
+            conn.execute("UPDATE carts SET status='expired' WHERE id=?", (row["id"],)); conn.commit(); conn.close(); return None
+        items = json.loads(row["items_json"]); conn.close()
+        return PendingOrder(customer_id, "", row["quote_id"], items, [], row["id"], row["last_activity_at"])
+
+    def _save_cart(self, cart: PendingOrder) -> None:
+        init_db(); now = _now(); expires = now + timedelta(hours=1); cart.last_activity_at = now.isoformat()
+        conn = get_connection()
+        conn.execute("""INSERT INTO carts(id,customer_id,status,items_json,quote_id,created_at,last_activity_at,expires_at,version)
+          VALUES(?,?,?,?,?,?,?,?,0) ON CONFLICT(customer_id) DO UPDATE SET status='active',items_json=excluded.items_json,
+          quote_id=excluded.quote_id,last_activity_at=excluded.last_activity_at,expires_at=excluded.expires_at,version=carts.version+1""",
+          (cart.cart_id or uuid.uuid4().hex, cart.customer_id, "active", json.dumps(cart.quote_items), cart.quote_id, now.isoformat(), now.isoformat(), expires.isoformat()))
+        cart.cart_id = conn.execute("SELECT id FROM carts WHERE customer_id=?", (cart.customer_id,)).fetchone()["id"]
+        conn.commit(); conn.close()
+
+    def _clear_cart(self, customer_id: str, status: str = "cancelled") -> None:
+        conn = get_connection(); conn.execute("UPDATE carts SET status=? WHERE customer_id=? AND status='active'", (status, customer_id)); conn.commit(); conn.close()
+        self.pending_orders.pop(customer_id, None)
 
     async def handle_message(self, customer_identifier: str, message: str, quote_id: str | None = None) -> dict[str, Any]:
-        trace: list[dict[str, Any]] = []
+        trace=[]; prof=await self.hub.call_tool("get_or_create_customer", {"identifier":customer_identifier}, trace=trace)
+        if not prof.get("found"): return {"reply":"Please provide a customer identifier.","mcp_trace":trace}
+        customer=prof["customer"]; cid=customer["id"]; nick=customer.get("nickname") or customer["name"].split()[0]
+        cart=self._load_cart(cid) or self.pending_orders.get(cid)
+        if cart: cart.customer_name=customer["name"]; self.pending_orders[cid]=cart
+        lower=message.strip().lower()
+        if re.search(r"\b(cancel|cancelled|radd)\b", lower):
+            self._clear_cart(cid); return {"reply":"Order cancel kar diya. Kya order karna hai?","customer":customer,"cart_cancelled":True,"mcp_trace":trace}
+        if cart and quote_id and quote_id != cart.quote_id: return {"reply":"Yeh quote ab active nahi hai. Naya order bataiye.","customer":customer,"mcp_trace":trace}
+        if cart and re.match(r"^(haan|han|ha|yes|ok|okay|confirm|theek|thik|chalega)\b", lower):
+            named=re.sub(r"^(haan|han|ha|yes|ok|okay|confirm(?: order)?|theek|thik|chalega)\b","",lower).strip(" ,.!?")
+            named=re.sub(r"\b(de do|dedo|please|ji|pack kar do)\b","",named).strip(" ,.!?")
+            if named and not any(named.replace("'","") in i["name"].lower().replace("'","") for i in cart.quote_items):
+                return {"reply":"Yeh item active quote mein nahi hai. Quote review karke confirm karein.","customer":customer,"quote":self._quote_info(cart),"mcp_trace":trace}
+            return await self._checkout(customer,nick,cart,trace)
+        if cart and re.search(r"\b(rehne do|skip|remove)\b", lower):
+            cart.quote_items=[i for i in cart.quote_items if not ("biscuit" in lower and "biscuit" in i["name"].lower())]
+            return await self._quote(customer,cart,trace,"Item hata diya.")
+        if lower in ("cart","cart dikhao","show cart","bill phir se batao") and cart: return await self._quote(customer,cart,trace)
+        if lower in ("hello","hi","namaste","hey","suggest items") or "suggest" in lower:
+            suggestions=(await self.hub.call_tool("get_customer_suggestions",{"customer_id":cid},trace=trace)).get("suggestions",[])
+            return {"reply":"Aapke in-stock past-order suggestions: "+", ".join(s["name"] for s in suggestions) if suggestions else "Abhi koi suggestion nahi hai.","suggestions":suggestions,"customer":customer,"mcp_trace":trace}
+        parsed=parse_message(message)
+        if self.deepseek.enabled and parsed.intent=="unknown":
+            ai=await self.deepseek.parse_order(message)
+            if ai and ai.get("intent")=="order":
+                parsed.items=[ParsedItem(raw=i.get("raw",i.get("query","")),query=i.get("query",""),quantity=int(i.get("quantity",1)),is_memory_ref=bool(i.get("is_memory_ref"))) for i in ai.get("items",[])]
+                parsed.intent="order"
+        if parsed.intent!="order": return {"reply":f"Maaf kijiye {nick}, item aur quantity bataiye.","customer":customer,"mcp_trace":trace}
+        return await self._process_order(customer,parsed.items,trace)
 
-        # 1. Identify customer via Customer Memory MCP
-        prof_res = await self.hub.call_tool(
-            "get_or_create_customer", {"identifier": customer_identifier}, trace=trace
-        )
-        if prof_res.get("found"):
-            customer = prof_res["customer"]
-        else:
-            return {"reply": "Please provide a customer identifier.", "mcp_trace": trace}
-
-        cust_id = customer["id"]
-        cust_nick = customer.get("nickname") or customer["name"].split()[0]
-        text = message.strip().lower()
-        pending = self.pending_orders.get(cust_id)
-        cancel = bool(re.search(r"\b(cancel|cancelled|radd)\b", text))
-        remove = bool(re.search(r"\b(rehne do|mat dalo|remove biscuit|no biscuit|skip)\b", text))
-        confirm = bool(re.match(r"^(haan|han|ha|yes|ok|okay|confirm(?: order)?|theek|thik|chalega)\b", text))
-        if quote_id and (not pending or quote_id != pending.quote_id):
-            if confirm:
-                receipt = await self.hub.call_tool("checkout_quote", {"quote_id": quote_id,
-                    "customer_id": cust_id, "items": []}, trace=trace)
-                if receipt.get("success"):
-                    return {"reply": receipt["receipt_text"], "bill": receipt, "customer": customer, "mcp_trace": trace}
-            return {"reply": "Yeh quote ab active nahi hai. Naya order bataiye.", "customer": customer, "mcp_trace": trace}
-        if cancel:
-            self.pending_orders.pop(cust_id, None)
-            self.pending_recall.pop(cust_id, None)
-            return {"reply": "Order cancel kar diya. Kya order karna hai?", "cart_cancelled": True, "customer": customer, "mcp_trace": trace}
-        if remove and not pending:
-            return {"reply": "Koi active quote nahi hai. Aap kya order karna chahenge?", "customer": customer, "mcp_trace": trace}
-        if remove and pending:
-            biscuit_ids = {m["alternatives"][0]["id"] for m in pending.missing_items
-                           if m["alternatives"] and "biscuit" in m["requested_name"].lower()}
-            if not biscuit_ids:
-                return {"reply": "Active quote mein biscuit substitute nahi hai.", "customer": customer, "mcp_trace": trace, "quote": self._quote_info(pending)}
-            pending.quote_items = [item for item in pending.quote_items if item["product_id"] not in biscuit_ids]
-            pending.missing_items = [m for m in pending.missing_items if "biscuit" not in m["requested_name"].lower()]
-            return await self._quote(customer, pending, trace, "Biscuit hata diya.")
-        if confirm:
-            if not pending:
-                return {"reply": "Koi active quote nahi hai. Aap kya order karna chahenge?", "customer": customer, "mcp_trace": trace}
-            named = re.sub(r"^(haan|han|ha|yes|ok|okay|confirm(?: order)?|theek|thik|chalega)\b", "", text).strip(" ,.!?")
-            named = re.sub(r"\b(de do|dedo|pack kar do|please|ji)\b", "", named).strip(" ,.!?")
-            if named:
-                normalized = re.sub(r"[^a-z0-9 ]", "", named)
-                if not any(normalized and normalized in re.sub(r"[^a-z0-9 ]", "", item["name"].lower()) for item in pending.quote_items):
-                    return {"reply": "Yeh item active quote mein nahi hai. Quote review karke confirm karein.", "customer": customer, "mcp_trace": trace, "quote": self._quote_info(pending)}
-            return await self._checkout(customer, cust_nick, pending, trace)
-
-        if pending and pending.missing_items:
-            selected = re.sub(r"[^a-z0-9 ]", "", text).strip()
-            choices = [
-                (missing, option)
-                for missing in pending.missing_items
-                for option in missing["alternatives"]
-                if selected and selected in re.sub(r"[^a-z0-9 ]", "", option["name"].lower())
-            ]
-            if len(choices) == 1:
-                missing, option = choices[0]
-                previous = missing["alternatives"][0]["id"]
-                for item in pending.quote_items:
-                    if item["product_id"] == previous:
-                        item["qty"] -= missing["qty"]
-                        break
-                pending.quote_items = [item for item in pending.quote_items if item["qty"] > 0]
-                pending.quote_items.append({"product_id": option["id"], "qty": missing["qty"]})
-                missing["alternatives"].remove(option)
-                missing["alternatives"].insert(0, option)
-                return await self._quote(customer, pending, trace, f"{option['name']} selected. Review the updated basket.")
-
-        clarification = self.pending_recall.get(cust_id)
-        if clarification:
-            choices = clarification["choices"]
-            query = message.strip().lower().replace("'", "")
-            matches = [choice for choice in choices if any(
-                len(word) > 3 and word in query
-                for word in choice["product_name"].lower().replace("'", "").split()
-                if word not in ("biscuit", "biscuits")
-            )]
-            if choices and len(matches) != 1:
-                return {"reply": "Kaunsa biscuit? " + ", ".join(c["product_name"] for c in choices), "customer": customer, "mcp_trace": trace}
-            original = clarification["items"][clarification["index"]]
-            if choices:
-                chosen = matches[0]
-                replacement = ParsedItem(raw=chosen["product_name"], query=chosen["product_name"], quantity=original.quantity, product_id=chosen["product_id"])
-            else:
-                replacement = ParsedItem(raw=message, query=message.strip(), quantity=original.quantity)
-            items = list(clarification["items"])
-            items[clarification["index"]] = replacement
-            self.pending_recall.pop(cust_id, None)
-            return await self._process_new_order(customer, cust_nick, items, trace)
-
-        parsed: ParsedIntent = parse_message(message)
-
-        if parsed.intent in ("greeting", "suggestions"):
-            result = await self.hub.call_tool(
-                "get_customer_suggestions", {"customer_id": cust_id}, trace=trace
-            )
-            suggestions = result.get("suggestions", [])
-            lines = [f"Namaste {cust_nick}! 🙏 Sharma Kirana Store mein aapka swagat hai."]
-            if suggestions:
-                lines.append("Aapke pichle orders se kuch suggestions:")
-                for item in suggestions:
-                    lines.append(f"• {item['name']} — ₹{item['price']:.0f} ({item['order_count']} previous order(s))")
-                lines.append("Chahiye toh item ka naam aur quantity bataiye.")
-            else:
-                lines.append("Abhi koi in-stock past-order suggestion nahi hai. Aaj kya pack karna hai?")
-            return {"reply": "\n".join(lines), "mcp_trace": trace,
-                    "customer": customer, "suggestions": suggestions}
-
-        if parsed.intent == "low_stock_check":
-            low_res = await self.hub.call_tool("get_low_stock_products", {}, trace=trace)
-            low_items = low_res.get("low_stock_products", [])
-            if not low_items:
-                reply = "Sabhi items ka stock full hai bhaiya! Koi low-stock alert nahi hai."
-            else:
-                lines = ["⚠️ *Low-Stock / Out-of-Stock Alerts:*"]
-                for p in low_items:
-                    tag = "OUT OF STOCK" if p["stock"] == 0 else f"Only {p['stock']} left (threshold {p['low_stock_threshold']})"
-                    lines.append(f"• {p['name']} — {tag}")
-                lines.append("\nShopkeeper dashboard mein 'Supplier Drafts' tab dekh sakte hain.")
-                reply = "\n".join(lines)
-            return {
-                "reply": reply,
-                "mcp_trace": trace,
-                "low_stock_alerts": low_items,
-                "customer": customer,
-            }
-
-        if parsed.intent == "supplier_reorder":
-            low_res = await self.hub.call_tool("get_low_stock_products", {}, trace=trace)
-            low_items = low_res.get("low_stock_products", [])
-            if not low_items:
-                return {
-                    "reply": "Abhi koi bhi item low stock mein nahi hai, reorder draft ki zaroorat nahi hai.",
-                    "mcp_trace": trace,
-                    "customer": customer,
-                }
-            pids = [p["id"] for p in low_items]
-            draft_res = await self.hub.call_tool(
-                "draft_reorder_message", {"product_ids": pids}, trace=trace
-            )
-            drafts = draft_res.get("drafts", [])
-            lines = [f"📦 *{len(drafts)} Supplier Reorder Draft(s) Dashboard mein Taiyaar Hain (Review ke liye):*"]
-            for d in drafts:
-                lines.append(f"\n*To: {d['supplier_name']} ({d['phone']})*\n{d['message_text']}")
-            return {
-                "reply": "\n".join(lines),
-                "mcp_trace": trace,
-                "supplier_drafts": drafts,
-                "low_stock_alerts": low_items,
-                "customer": customer,
-            }
-
-        if parsed.intent == "history_check":
-            hist_res = await self.hub.call_tool(
-                "get_purchase_history", {"customer_id": cust_id, "limit": 5}, trace=trace
-            )
-            purchases = hist_res.get("purchases", [])
-            if not purchases:
-                reply = f"{cust_nick}, abhi aapka koi purana order record nahi hai."
-            else:
-                lines = [f"🧠 *{cust_nick} ke Pichle Orders:*"]
-                for p in purchases:
-                    lines.append(f"• {p['product_name']} × {p['quantity']} ({_fmt_paise(p['unit_price_paise'])})")
-                reply = "\n".join(lines)
-            return {"reply": reply, "mcp_trace": trace, "customer": customer}
-
-        if parsed.intent == "order":
-            self.pending_orders.pop(cust_id, None)
-            return await self._process_new_order(customer, cust_nick, parsed.items, trace)
-
-        return {
-            "reply": (
-                f"Maaf kijiye {cust_nick}, samajh nahi aaya. Aap seedhe items bol sakte hain — "
-                "jaise '2 Maggi, ek doodh, aur pichli baar wala biscuit'."
-            ),
-            "mcp_trace": trace,
-            "customer": customer,
-        }
-
-    async def _process_new_order(
-        self,
-        customer: dict[str, Any],
-        cust_nick: str,
-        parsed_items: list[ParsedItem],
-        trace: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        cust_id = customer["id"]
-        ready_items: list[dict[str, Any]] = []
-        missing_items: list[dict[str, Any]] = []
-        recalled_notes: list[str] = []
-        unmatched_queries: list[str] = []
-
-        if any(item.quantity < 1 for item in parsed_items):
-            return {"reply": "Quantity must be positive.", "customer": customer, "mcp_trace": trace}
-
-        for item_index, item in enumerate(parsed_items):
-            product_id: str | None = item.product_id
-            product_name: str = item.query
-
-            # Resolve memory references via Customer Memory MCP
+    async def _process_order(self, customer, items, trace):
+        cid=customer["id"]; cart=PendingOrder(cid,customer["name"],cart_id=uuid.uuid4().hex); missing=[]; quote_items=[]; notes=[]
+        for item in items:
+            pid=item.product_id
             if item.is_memory_ref:
-                mem_res = await self.hub.call_tool(
-                    "recall_last_item",
-                    {"customer_id": cust_id, "hint": item.raw},
-                    trace=trace,
-                )
-                if not mem_res.get("found") and item.query in ("biscuit", "biskut", "cookies"):
-                    choices = mem_res.get("choices", [])
-                    self.pending_recall[cust_id] = {"items": parsed_items, "index": item_index, "choices": choices}
-                    if choices:
-                        reply = "Pichle order mein multiple biscuits the. Kaunsa chahiye: " + ", ".join(c["product_name"] for c in choices) + "?"
-                    else:
-                        reply = "Pichle completed orders mein biscuit nahi mila. Kaunsa biscuit chahiye? Naam bataiye."
-                    return {"reply": reply, "customer": customer, "mcp_trace": trace, "clarification_required": True}
-                if mem_res.get("found"):
-                    recalled = mem_res["recalled_item"]
-                    product_id = recalled["product_id"]
-                    product_name = recalled["product_name"]
-                    recalled_notes.append(
-                        f"🧠 Yaad aaya! Pichli baar aapne *{product_name}* liya tha."
-                    )
-
-            # Otherwise search inventory via Inventory MCP
-            if not product_id:
-                search_res = await self.hub.call_tool(
-                    "search_product", {"query": item.query}, trace=trace
-                )
-                matches = search_res.get("matches", [])
-                if matches:
-                    best = matches[0]
-                    product_id = best["id"]
-                    product_name = best["name"]
-
-            if not product_id:
-                unmatched_queries.append(item.raw)
-                continue
-
-            avail = await self.hub.call_tool(
-                "check_availability",
-                {"product_id": product_id, "quantity": item.quantity},
-                trace=trace,
-            )
-
+                recalled=await self.hub.call_tool("recall_last_item",{"customer_id":cid,"hint":item.raw},trace=trace)
+                if not recalled.get("found"): return {"reply":"Pichli history mein matching item nahi mila. Product ka naam bataiye.","customer":customer,"mcp_trace":trace}
+                pid=recalled["recalled_item"]["product_id"]; notes.append(f"🧠 Pichli baar wala: {recalled['recalled_item']['product_name']}")
+            if not pid:
+                search=await self.hub.call_tool("search_product",{"query":item.query},trace=trace); matches=search.get("matches",[])
+                if not matches: return {"reply":f"{item.raw} catalog mein nahi mila.","customer":customer,"mcp_trace":trace}
+                stocked=[m for m in matches if m["stock"]>=item.quantity]
+                if search.get("ambiguous") and len(stocked)!=1: return {"reply":"Kaunsa variant chahiye? "+", ".join(m["name"] for m in matches),"customer":customer,"mcp_trace":trace}
+                pid=(stocked or matches)[0]["id"]
+            avail=await self.hub.call_tool("check_availability",{"product_id":pid,"quantity":item.quantity},trace=trace)
             if avail.get("available"):
-                ready_items.append(
-                    {
-                        "product_id": product_id,
-                        "name": avail["name"],
-                        "qty": item.quantity,
-                        "unit": avail["unit"],
-                        "unit_price": avail["price"],
-                    }
-                )
+                quote_items.append({"product_id":pid,"name":avail["name"],"qty":item.quantity,"unit":avail["unit"],"unit_price":avail["price"],"unit_price_paise":avail["price_paise"]})
             else:
-                subs_res = await self.hub.call_tool(
-                    "suggest_alternatives", {"product_id": product_id, "quantity": item.quantity}, trace=trace
-                )
-                missing_items.append(
-                    {
-                        "requested_name": avail.get("name", product_name),
-                        "product_id": product_id,
-                        "qty": item.quantity,
-                        "current_stock": avail.get("current_stock", 0),
-                        "alternatives": subs_res.get("alternatives", []),
-                    }
-                )
+                subs=await self.hub.call_tool("suggest_alternatives",{"product_id":pid,"quantity":item.quantity},trace=trace)
+                missing.append({"requested_name":avail.get("name",item.query),"product_id":pid,"qty":item.quantity,"current_stock":avail.get("current_stock",0),"alternatives":subs.get("alternatives",[])})
+        cart.quote_items=quote_items[:]; cart.missing_items=missing
+        for m in missing:
+            if m["alternatives"]:
+                a=m["alternatives"][0]; cart.quote_items.append({"product_id":a["id"],"name":a["name"],"qty":m["qty"],"unit":a["unit"],"unit_price":a["price"],"unit_price_paise":a["price_paise"]})
+                notes.append(f"{m['requested_name']} available nahi hai; proposed {a['name']}")
+        self.pending_orders[cid]=cart
+        return await self._quote(customer,cart,trace,"\n".join(notes))
 
-        if not ready_items and not missing_items:
-            return {
-                "reply": (
-                    f"{cust_nick}, inmein se koi item store catalog mein nahi mila: "
-                    + ", ".join(unmatched_queries)
-                ),
-                "mcp_trace": trace,
-                "customer": customer,
-            }
+    async def _quote(self, customer, cart, trace, prefix=""):
+        bill=await self.hub.call_tool("calculate_bill",{"items":cart.quote_items},trace=trace); cart.quote_id=uuid.uuid4().hex; self._save_cart(cart); self.pending_orders[customer["id"]]=cart
+        lines=[prefix] if prefix else []; lines.append("🧾 Proposed basket:")
+        lines.extend(f"• {i['name']} × {i['qty']} = {_fmt(i['line_total_paise'])}" for i in bill.get("items",[])); lines.append(f"Total: {_fmt(bill.get('total_paise',0))}. Please confirm or cancel.")
+        return {"reply":"\n".join(lines),"customer":customer,"quote":self._quote_info(cart),"provisional_bill":bill,"pending_substitute":cart.missing_items,"awaiting_confirmation":True,"mcp_trace":trace}
 
-        pending = PendingOrder(customer_id=cust_id, customer_name=customer["name"],
-                               ready_items=ready_items, missing_items=missing_items,
-                               quote_items=list(ready_items))
-        for missing in missing_items:
-            if missing["alternatives"]:
-                alt = missing["alternatives"][0]
-                pending.quote_items.append({"product_id": alt["id"], "name": alt["name"],
-                                            "qty": missing["qty"], "unit": alt["unit"], "unit_price": alt["price"]})
-        notes = list(recalled_notes)
-        if unmatched_queries:
-            notes.append("Catalog mein nahi mila: " + ", ".join(unmatched_queries))
-        for missing in missing_items:
-            notes.append(f"{missing['requested_name']} available nahi hai (stock: {missing['current_stock']}).")
-            if missing["alternatives"]:
-                alt = missing["alternatives"][0]
-                notes.append(f"Proposed substitute: {alt['name']} — {_fmt_paise(alt['price_paise'])} each.")
-                others = [option["name"] for option in missing["alternatives"][1:]]
-                if others:
-                    notes.append("Type a substitute name to change it: " + ", ".join(others))
-            else:
-                notes.append("Koi substitute available nahi hai; quote mein yeh item nahi hai.")
-        return await self._quote(customer, pending, trace, "\n".join(notes))
+    async def _checkout(self, customer, nick, cart, trace):
+        bill=await self.hub.call_tool("checkout_quote",{"quote_id":cart.quote_id,"customer_id":customer["id"],"items":cart.quote_items},trace=trace)
+        if not bill.get("success"): return {"reply":"Stock ya price badal gaya. Quote refresh karke dobara confirm karein.","customer":customer,"quote":self._quote_info(cart),"pending_substitute":cart.missing_items,"mcp_trace":trace}
+        self._clear_cart(customer["id"],"completed"); low=(await self.hub.call_tool("get_low_stock_products",{},trace=trace)).get("low_stock_products",[]); ids=[p["id"] for p in low]
+        drafts=(await self.hub.call_tool("draft_reorder_message",{"product_ids":ids},trace=trace)).get("drafts",[]) if ids else []
+        return {"reply":f"Done {nick}!\n\n{bill['receipt_text']}","customer":customer,"bill":bill,"low_stock_alerts":low,"supplier_drafts":drafts,"mcp_trace":trace}
 
     @staticmethod
-    def _quote_info(pending: PendingOrder) -> dict:
-        return {"quote_id": pending.quote_id, "items": pending.quote_items,
-                "remove_biscuit": any(m["alternatives"] and "biscuit" in m["requested_name"].lower() for m in pending.missing_items)}
-
-    async def _quote(self, customer, pending, trace, prefix=""):
-        if not pending.quote_items:
-            self.pending_orders.pop(customer["id"], None)
-            return {"reply": (prefix + " Basket empty hai. Kya order karna hai?").strip(), "customer": customer, "mcp_trace": trace}
-        grouped = {}
-        for item in pending.quote_items:
-            if item["product_id"] in grouped:
-                grouped[item["product_id"]]["qty"] += item["qty"]
-            else:
-                grouped[item["product_id"]] = dict(item)
-        pending.quote_items = list(grouped.values())
-        result = await self.hub.call_tool("calculate_bill", {"items": pending.quote_items}, trace=trace)
-        if not result.get("valid"):
-            self.pending_orders.pop(customer["id"], None)
-            return {"reply": (prefix + "\n" + result.get("error", "Could not quote this order.")).strip(),
-                    "customer": customer, "mcp_trace": trace, "quote": None}
-        pending.quote_items = result["items"]
-        pending.quote_id = uuid.uuid4().hex
-        self.pending_orders[customer["id"]] = pending
-        lines = [prefix] if prefix else []
-        lines.append("🧾 Proposed basket:")
-        lines.extend(f"• {line['name']} × {line['qty']} = {_fmt_paise(line['line_total_paise'])}" for line in result["items"])
-        lines.append(f"Total: {result['total_formatted']}. Please confirm or cancel.")
-        return {"reply": "\n".join(lines), "customer": customer, "mcp_trace": trace,
-                "quote": self._quote_info(pending), "provisional_bill": result,
-                "pending_substitute": pending.missing_items}
-
-    async def _checkout(self, customer, cust_nick, pending, trace):
-        bill = await self.hub.call_tool("checkout_quote", {"quote_id": pending.quote_id,
-            "customer_id": customer["id"], "items": pending.quote_items}, trace=trace)
-        if not bill.get("success"):
-            if not bill.get("changes"):
-                return {"reply": "Checkout nahi hua: " + bill.get("error", "please try again"), "quote": self._quote_info(pending), "customer": customer, "mcp_trace": trace}
-            details = []
-            refreshed = []
-            for item in pending.quote_items:
-                availability = await self.hub.call_tool("check_availability", {"product_id": item["product_id"], "quantity": item["qty"]}, trace=trace)
-                if not availability.get("available"):
-                    details.append(f"{item['name']} ka stock kam ho gaya (available: {availability.get('current_stock', 0)}); item removed.")
-                    continue
-                if availability["price"] != item["unit_price"]:
-                    details.append(f"{item['name']} price ₹{item['unit_price']:.0f} se ₹{availability['price']:.0f} ho gaya.")
-                refreshed.append(dict(item, unit_price=availability["price"], unit_price_paise=availability["price_paise"]))
-            pending.quote_items = refreshed
-            pending.missing_items = [m for m in pending.missing_items if m["alternatives"] and any(i["product_id"] == m["alternatives"][0]["id"] for i in refreshed)]
-            return await self._quote(customer, pending, trace, "\n".join(details) + " Please review the new quote.")
-        self.pending_orders.pop(customer["id"], None)
-        low_res = await self.hub.call_tool("get_low_stock_products", {}, trace=trace)
-        low_items = low_res.get("low_stock_products", [])
-        low_ids = list(dict.fromkeys(bill.get("low_stock_ids", []) + [m["product_id"] for m in pending.missing_items]))
-        drafts = []
-        if low_ids:
-            drafts = (await self.hub.call_tool("draft_reorder_message", {"product_ids": low_ids}, trace=trace)).get("drafts", [])
-        return {"reply": f"Done {cust_nick}!\n\n" + bill["receipt_text"], "mcp_trace": trace,
-                "customer": customer, "bill": bill, "low_stock_alerts": low_items, "supplier_drafts": drafts}
+    def _quote_info(cart): return {"cart_id":cart.cart_id,"quote_id":cart.quote_id,"items":cart.quote_items}

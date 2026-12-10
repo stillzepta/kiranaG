@@ -1,7 +1,8 @@
-"""FastAPI backend for Kirana Store Agent — Customer Chatbot & Store Owner Dashboard."""
+"""FastAPI backend for Kirana Store Agent & Live MCP Dashboard."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,12 +17,12 @@ from pydantic import BaseModel
 from agent.kirana_agent import KiranaAgent
 from agent.mcp_hub import MCPHub
 from db.store_db import init_db
+from whatsapp import whatsapp_router
 
 ROOT_DIR = Path(__file__).resolve().parent
-CUSTOMER_HTML = ROOT_DIR / "web" / "customer.html"
-OWNER_HTML = ROOT_DIR / "web" / "owner.html"
+WEB_INDEX = ROOT_DIR / "web" / "index.html"
 
-# Load .env if present
+# Load .env if present (without external dependencies)
 _env_file = ROOT_DIR / ".env"
 if _env_file.exists():
     for _line in _env_file.read_text(encoding="utf-8").splitlines():
@@ -32,7 +33,7 @@ if _env_file.exists():
 
 hub = MCPHub()
 agent = KiranaAgent(hub)
-recent_mcp_traces: list[dict] = []
+demo_lock = asyncio.Lock()
 
 
 @asynccontextmanager
@@ -46,20 +47,17 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Kirana Store MCP Agent", lifespan=lifespan)
+app.include_router(whatsapp_router(agent))
 
 
 class ChatRequest(BaseModel):
     customer: str = "9876543210"
     message: str
+    quote_id: str | None = None
 
 
 class DraftUpdateRequest(BaseModel):
     message_text: str
-
-
-class RestockRequest(BaseModel):
-    product_id: str
-    delta: int = 10
 
 
 @app.get("/health")
@@ -69,40 +67,44 @@ async def health() -> dict:
         "mcp_connected": hub.connected,
         "mcp_servers": list(hub.sessions.keys()),
         "mcp_tools_count": len(hub.tools_metadata),
+        "twilio_configured": bool(os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN")),
+        "demo_customer": os.environ.get("DEMO_CUSTOMER", ""),
     }
 
 
 @app.get("/", response_class=HTMLResponse)
-@app.get("/customer", response_class=HTMLResponse)
-async def customer_dashboard() -> str:
-    return CUSTOMER_HTML.read_text(encoding="utf-8")
-
-
-@app.get("/owner", response_class=HTMLResponse)
-async def owner_dashboard() -> str:
-    return OWNER_HTML.read_text(encoding="utf-8")
+async def index() -> str:
+    return WEB_INDEX.read_text(encoding="utf-8")
 
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict:
-    res = await agent.handle_message(req.customer, req.message)
-    trace = res.get("mcp_trace", [])
-    if trace:
-        recent_mcp_traces[:0] = list(reversed(trace))
-        del recent_mcp_traces[40:]
-    return res
+    async with demo_lock:
+        result = await agent.handle_message(req.customer, req.message, req.quote_id)
+        customer = result.get("customer")
+        pending = agent.pending_orders.get(customer["id"]) if customer else None
+        if pending and "quote" not in result:
+            result["quote"] = agent._quote_info(pending)
+        return result
 
 
 @app.get("/api/state")
 async def get_state(customer: str = "9876543210") -> dict:
+    async with demo_lock:
+        return await _get_state(customer)
+
+
+async def _get_state(customer: str) -> dict:
     inv = await hub.call_tool("list_inventory", {})
     low = await hub.call_tool("get_low_stock_products", {})
-    bills = await hub.call_tool("list_recent_bills", {"limit": 20})
+    bills = await hub.call_tool("list_recent_bills", {"limit": 10})
     drafts = await hub.call_tool("list_reorder_drafts", {})
     prof = await hub.call_tool("get_customer_profile", {"identifier": customer})
 
     history = {"purchases": []}
+    insights = {"behavior": [], "suggestions": []}
     if prof.get("found"):
+        insights = await hub.call_tool("get_customer_suggestions", {"customer_id": prof["customer"]["id"]})
         history = await hub.call_tool(
             "get_purchase_history",
             {"customer_id": prof["customer"]["id"], "limit": 10},
@@ -111,131 +113,44 @@ async def get_state(customer: str = "9876543210") -> dict:
     return {
         "mcp_servers": ["inventory", "billing", "customer_memory", "supplier"],
         "mcp_tools": hub.tools_metadata,
-        "recent_mcp_traces": recent_mcp_traces,
         "inventory": inv.get("products", []),
         "low_stock": low.get("low_stock_products", []),
         "bills": bills.get("bills", []),
         "drafts": drafts.get("drafts", []),
         "customer": prof.get("customer"),
         "customer_history": history.get("purchases", []),
+        "customer_behavior": insights.get("behavior", []),
+        "customer_suggestions": insights.get("suggestions", []),
     }
 
 
-@app.post("/api/inventory/restock")
-async def restock_item(req: RestockRequest) -> dict:
-    trace: list[dict] = []
-    res = await hub.call_tool(
-        "update_inventory",
-        {"product_id": req.product_id, "delta": req.delta},
-        trace=trace,
-    )
-    if trace:
-        recent_mcp_traces[:0] = trace
-        del recent_mcp_traces[40:]
-    return res
+@app.get("/api/cart")
+async def get_cart(customer: str = "9876543210") -> dict:
+    profile = await hub.call_tool("get_or_create_customer", {"identifier": customer})
+    cart = agent._load_cart(profile["customer"]["id"]) if profile.get("found") else None
+    return {"cart": agent._quote_info(cart) if cart else None}
 
 
-@app.post("/api/drafts/generate")
-async def generate_low_stock_drafts() -> dict:
-    trace: list[dict] = []
-    low = await hub.call_tool("get_low_stock_products", {}, trace=trace)
-    pids = [p["id"] for p in low.get("low_stock_products", [])]
-    if not pids:
-        return {"drafts_created": 0, "drafts": []}
-    res = await hub.call_tool("draft_reorder_message", {"product_ids": pids}, trace=trace)
-    if trace:
-        recent_mcp_traces[:0] = list(reversed(trace))
-        del recent_mcp_traces[40:]
-    return res
+@app.get("/api/invoices")
+async def invoices(limit: int = 20) -> dict:
+    return await hub.call_tool("list_recent_bills", {"limit": max(1, min(limit, 100))})
 
 
-@app.post("/api/drafts/{draft_id}/edit")
-async def edit_draft(draft_id: str, req: DraftUpdateRequest) -> dict:
-    trace: list[dict] = []
-    res = await hub.call_tool(
-        "update_reorder_draft",
-        {"draft_id": draft_id, "message_text": req.message_text},
-        trace=trace,
-    )
-    if trace:
-        recent_mcp_traces[:0] = trace
-        del recent_mcp_traces[40:]
-    return res
+@app.get("/api/invoices/{invoice_id}")
+async def invoice(invoice_id: str) -> dict:
+    return await hub.call_tool("get_bill", {"bill_id": invoice_id})
+
+
+@app.post("/api/drafts/{draft_id}/send")
+async def send_draft(draft_id: str) -> dict:
+    async with demo_lock:
+        return await hub.call_tool("mark_draft_sent", {"draft_id": draft_id})
 
 
 @app.post("/api/reset")
 async def reset_demo() -> dict:
-    init_db(reset=True)
-    agent.reset_state()
-    recent_mcp_traces.clear()
-    return {"reset": True}
-
-
-@app.get("/webhook/whatsapp")
-async def whatsapp_verify(
-    hub_mode: str | None = Query(None, alias="hub.mode"),
-    hub_verify_token: str | None = Query(None, alias="hub.verify_token"),
-    hub_challenge: str | None = Query(None, alias="hub.challenge"),
-):
-    verify_token = os.environ.get("WHATSAPP_VERIFY_TOKEN", "kirana-verify-token")
-    if hub_mode == "subscribe" and hub_verify_token == verify_token and hub_challenge:
-        return PlainTextResponse(hub_challenge)
-    return PlainTextResponse("Verification failed", status_code=403)
-
-
-@app.post("/webhook/whatsapp")
-async def whatsapp_webhook(request: Request) -> dict:
-    payload = await request.json()
-    replies = []
-    token = os.environ.get("WHATSAPP_ACCESS_TOKEN")
-    phone_id = os.environ.get("WHATSAPP_PHONE_NUMBER_ID")
-
-    for entry in payload.get("entry", []):
-        for change in entry.get("changes", []):
-            value = change.get("value", {})
-            for msg in value.get("messages", []):
-                if msg.get("type") != "text":
-                    continue
-                sender = msg.get("from", "")
-                text = msg.get("text", {}).get("body", "").strip()
-                if not text:
-                    continue
-                res = await agent.handle_message(sender, text)
-                reply_text = res["reply"]
-                replies.append({"to": sender, "reply": reply_text})
-
-                if token and phone_id:
-                    async with httpx.AsyncClient(timeout=10.0) as client:
-                        await client.post(
-                            f"https://graph.facebook.com/v21.0/{phone_id}/messages",
-                            headers={"Authorization": f"Bearer {token}"},
-                            json={
-                                "messaging_product": "whatsapp",
-                                "to": sender,
-                                "type": "text",
-                                "text": {"body": reply_text},
-                            },
-                        )
-
-    return {"status": "ok", "processed": len(replies), "replies": replies}
-
-
-@app.post("/webhook/twilio")
-async def twilio_whatsapp_webhook(request: Request) -> Response:
-    raw_body = (await request.body()).decode("utf-8")
-    form = parse_qs(raw_body)
-    sender_raw = (form.get("From") or [""])[0]
-    text = (form.get("Body") or [""])[0].strip()
-
-    sender = sender_raw.replace("whatsapp:", "").lstrip("+").strip()
-    demo_override = os.environ.get("DEMO_CUSTOMER", "").strip()
-    customer_id = demo_override or sender or "9876543210"
-
-    if not text:
-        reply_text = "Namaste! Sharma Kirana Store mein aapka swagat hai. Apna order bhejiye."
-    else:
-        res = await agent.handle_message(customer_id, text)
-        reply_text = res["reply"]
-
-    twiml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{xml_escape(reply_text)}</Message></Response>'
-    return Response(content=twiml, media_type="application/xml")
+    async with demo_lock:
+        init_db(reset=True)
+        agent.pending_orders.clear()
+        agent.pending_recall.clear()
+        return {"reset": True}
