@@ -66,7 +66,8 @@ async def run_e2e_test() -> None:
 
         # Step 3: Verify inventory actually updated
         maggi = await hub.call_tool("check_availability", {"product_id": "prod_maggi", "quantity": 1})
-        assert maggi["current_stock"] == 16
+        assert maggi["current_stock"] == 6
+        assert maggi["is_low_stock"] is True
         doodh = await hub.call_tool("check_availability", {"product_id": "prod_doodh_amul", "quantity": 1})
         assert doodh["current_stock"] == 3
         assert doodh["is_low_stock"] is True

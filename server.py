@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,6 +19,7 @@ WEB_INDEX = ROOT_DIR / "web" / "index.html"
 
 hub = MCPHub()
 agent = KiranaAgent(hub)
+demo_lock = asyncio.Lock()
 
 
 @asynccontextmanager
@@ -45,11 +47,17 @@ async def index() -> str:
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict:
-    return await agent.handle_message(req.customer, req.message)
+    async with demo_lock:
+        return await agent.handle_message(req.customer, req.message)
 
 
 @app.get("/api/state")
 async def get_state(customer: str = "9876543210") -> dict:
+    async with demo_lock:
+        return await _get_state(customer)
+
+
+async def _get_state(customer: str) -> dict:
     inv = await hub.call_tool("list_inventory", {})
     low = await hub.call_tool("get_low_stock_products", {})
     bills = await hub.call_tool("list_recent_bills", {"limit": 10})
@@ -81,11 +89,14 @@ async def get_state(customer: str = "9876543210") -> dict:
 
 @app.post("/api/drafts/{draft_id}/send")
 async def send_draft(draft_id: str) -> dict:
-    return await hub.call_tool("mark_draft_sent", {"draft_id": draft_id})
+    async with demo_lock:
+        return await hub.call_tool("mark_draft_sent", {"draft_id": draft_id})
 
 
 @app.post("/api/reset")
 async def reset_demo() -> dict:
-    init_db(reset=True)
-    agent.pending_orders.clear()
-    return {"reset": True}
+    async with demo_lock:
+        init_db(reset=True)
+        agent.pending_orders.clear()
+        agent.pending_recall.clear()
+        return {"reset": True}

@@ -138,7 +138,7 @@ def get_low_stock_products() -> dict:
 
 
 @mcp.tool()
-def suggest_alternatives(product_id: str) -> dict:
+def suggest_alternatives(product_id: str, quantity: int = 1) -> dict:
     """Suggest in-stock substitute products when a requested item is unavailable."""
     init_db()
     conn = get_connection()
@@ -151,20 +151,21 @@ def suggest_alternatives(product_id: str) -> dict:
     sub_ids = target.get("substitute_ids") or []
     alternatives = []
 
-    if sub_ids:
-        placeholders = ",".join("?" for _ in sub_ids)
-        sub_rows = conn.execute(
-            f"SELECT * FROM products WHERE id IN ({placeholders}) AND stock > 0",
-            sub_ids,
-        ).fetchall()
-        alternatives = [row_to_dict(r) for r in sub_rows]
-
-    if not alternatives:
-        cat_rows = conn.execute(
-            "SELECT * FROM products WHERE category = ? AND id != ? AND stock > 0 ORDER BY ABS(price - ?) ASC",
-            (target["category"], product_id, target["price"]),
-        ).fetchall()
-        alternatives = [row_to_dict(r) for r in cat_rows]
+    # Keep the catalog's preferred substitute order, then consider other items
+    # in the same category that can fulfil the entire requested quantity.
+    for sub_id in sub_ids:
+        candidate = conn.execute(
+            "SELECT * FROM products WHERE id = ? AND category = ? AND stock >= ?",
+            (sub_id, target["category"], quantity),
+        ).fetchone()
+        if candidate:
+            alternatives.append(row_to_dict(candidate))
+    cat_rows = conn.execute(
+        "SELECT * FROM products WHERE category = ? AND id != ? AND stock >= ? ORDER BY ABS(price - ?) ASC, id",
+        (target["category"], product_id, quantity, target["price"]),
+    ).fetchall()
+    preferred_ids = {item["id"] for item in alternatives}
+    alternatives.extend(row_to_dict(row) for row in cat_rows if row["id"] not in preferred_ids)
 
     conn.close()
     return {

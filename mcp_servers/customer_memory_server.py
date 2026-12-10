@@ -131,6 +131,33 @@ def recall_last_item(customer_id: str, hint: str) -> dict:
     ).fetchall()
     conn.close()
 
+    # Biscuit references resolve against the latest completed order containing
+    # biscuits, rather than preferences or an arbitrary purchase row.
+    if any(word in h for word in ("biscuit", "biskut", "cookies")):
+        conn = get_connection()
+        order = conn.execute(
+            """SELECT cp.bill_id FROM customer_purchases cp
+               JOIN bills b ON b.id = cp.bill_id AND b.customer_id = cp.customer_id
+               WHERE cp.customer_id = ? AND LOWER(cp.category) = 'biscuits'
+                 AND LOWER(b.status) IN ('paid', 'confirmed', 'completed')
+               GROUP BY cp.bill_id ORDER BY MAX(b.created_at) DESC, cp.bill_id DESC LIMIT 1""",
+            (customer_id,),
+        ).fetchone()
+        if not order:
+            conn.close()
+            return {"found": False, "customer_id": customer_id, "hint": hint}
+        purchases = conn.execute(
+            """SELECT cp.* FROM customer_purchases cp
+               WHERE cp.customer_id = ? AND cp.bill_id = ? AND LOWER(cp.category) = 'biscuits'
+               ORDER BY cp.purchased_at DESC, cp.id DESC""", (customer_id, order["bill_id"])
+        ).fetchall()
+        conn.close()
+        distinct = {row["product_id"]: row_to_dict(row) for row in purchases}
+        choices = list(distinct.values())
+        if len(choices) > 1:
+            return {"found": False, "ambiguous": True, "choices": choices}
+        return {"found": True, "recalled_item": choices[0], "match_reason": "Latest completed order containing biscuits"}
+
     # Map common Hinglish category hints
     hint_category_map = {
         "biscuit": "biscuits",

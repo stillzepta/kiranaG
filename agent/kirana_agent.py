@@ -24,6 +24,7 @@ class KiranaAgent:
     def __init__(self, hub: MCPHub) -> None:
         self.hub = hub
         self.pending_orders: dict[str, PendingOrder] = {}
+        self.pending_recall: dict[str, dict[str, Any]] = {}
 
     async def handle_message(self, customer_identifier: str, message: str) -> dict[str, Any]:
         trace: list[dict[str, Any]] = []
@@ -39,6 +40,28 @@ class KiranaAgent:
 
         cust_id = customer["id"]
         cust_nick = customer.get("nickname") or customer["name"].split()[0]
+        clarification = self.pending_recall.get(cust_id)
+        if clarification:
+            choices = clarification["choices"]
+            query = message.strip().lower().replace("'", "")
+            matches = [choice for choice in choices if any(
+                len(word) > 3 and word in query
+                for word in choice["product_name"].lower().replace("'", "").split()
+                if word not in ("biscuit", "biscuits")
+            )]
+            if choices and len(matches) != 1:
+                return {"reply": "Kaunsa biscuit? " + ", ".join(c["product_name"] for c in choices), "customer": customer, "mcp_trace": trace}
+            original = clarification["items"][clarification["index"]]
+            if choices:
+                chosen = matches[0]
+                replacement = ParsedItem(raw=chosen["product_name"], query=chosen["product_name"], quantity=original.quantity, product_id=chosen["product_id"])
+            else:
+                replacement = ParsedItem(raw=message, query=message.strip(), quantity=original.quantity)
+            items = list(clarification["items"])
+            items[clarification["index"]] = replacement
+            self.pending_recall.pop(cust_id, None)
+            return await self._process_new_order(customer, cust_nick, items, trace)
+
         pending = self.pending_orders.get(cust_id)
         has_pending_sub = bool(pending and pending.missing_items)
 
@@ -146,8 +169,8 @@ class KiranaAgent:
         recalled_notes: list[str] = []
         unmatched_queries: list[str] = []
 
-        for item in parsed_items:
-            product_id: str | None = None
+        for item_index, item in enumerate(parsed_items):
+            product_id: str | None = item.product_id
             product_name: str = item.query
 
             # Resolve memory references via Customer Memory MCP
@@ -157,6 +180,14 @@ class KiranaAgent:
                     {"customer_id": cust_id, "hint": item.raw},
                     trace=trace,
                 )
+                if not mem_res.get("found") and item.query in ("biscuit", "biskut", "cookies"):
+                    choices = mem_res.get("choices", [])
+                    self.pending_recall[cust_id] = {"items": parsed_items, "index": item_index, "choices": choices}
+                    if choices:
+                        reply = "Pichle order mein multiple biscuits the. Kaunsa chahiye: " + ", ".join(c["product_name"] for c in choices) + "?"
+                    else:
+                        reply = "Pichle completed orders mein biscuit nahi mila. Kaunsa biscuit chahiye? Naam bataiye."
+                    return {"reply": reply, "customer": customer, "mcp_trace": trace, "clarification_required": True}
                 if mem_res.get("found"):
                     recalled = mem_res["recalled_item"]
                     product_id = recalled["product_id"]
@@ -198,7 +229,7 @@ class KiranaAgent:
                 )
             else:
                 subs_res = await self.hub.call_tool(
-                    "suggest_alternatives", {"product_id": product_id}, trace=trace
+                    "suggest_alternatives", {"product_id": product_id, "quantity": item.quantity}, trace=trace
                 )
                 missing_items.append(
                     {
@@ -230,37 +261,33 @@ class KiranaAgent:
             )
             self.pending_orders[cust_id] = pending
 
-            provisional = None
-            if ready_items:
-                provisional = await self.hub.call_tool(
-                    "calculate_bill", {"items": ready_items}, trace=trace
-                )
+            proposed_items = list(ready_items)
+            for missing in missing_items:
+                if missing["alternatives"]:
+                    alt = missing["alternatives"][0]
+                    proposed_items.append({"product_id": alt["id"], "name": alt["name"],
+                                           "qty": missing["qty"], "unit": alt["unit"], "unit_price": alt["price"]})
+            provisional = await self.hub.call_tool(
+                "calculate_bill", {"items": proposed_items}, trace=trace
+            ) if proposed_items else None
 
             lines = [f"Ji {cust_nick}! Order check kar liya:"]
-            if recalled_notes:
-                lines.extend(recalled_notes)
-
+            lines.extend(recalled_notes)
             if ready_items:
                 lines.append("\n✅ *Available Items:*")
                 for it in ready_items:
-                    lines.append(
-                        f"• {it['name']} × {it['qty']} = ₹{it['unit_price'] * it['qty']:.0f}"
-                    )
-                if provisional:
-                    lines.append(f"Subtotal abhi: ₹{provisional['total']:.0f}")
-
+                    lines.append(f"• {it['name']} × {it['qty']} = ₹{it['unit_price'] * it['qty']:.0f}")
             for m in missing_items:
-                lines.append(
-                    f"\n❌ *{m['requested_name']}* abhi *out of stock* hai (0 bacha hai)."
-                )
+                lines.append(f"\n❌ *{m['requested_name']}* out of stock ya requested quantity mein available nahi hai (stock: {m['current_stock']}).")
                 alts = m["alternatives"]
                 if alts:
-                    lines.append("💡 *Uski jagah yeh fresh options hain:*")
-                    for idx, a in enumerate(alts[:3], start=1):
-                        lines.append(f"  {idx}. {a['name']} — ₹{a['price']:.0f} ({a['stock']} in stock)")
-                    lines.append(
-                        f"\nKaunsa wala pack karun? (Jaise: *'{alts[0]['name'].split()[1]} de do'* ya *'rehne do'*)"
-                    )
+                    a = alts[0]
+                    lines.append(f"💡 Proposed substitute: *{a['name']}* — ₹{a['price']:.0f} each × {m['qty']}.")
+                else:
+                    lines.append("Koi substitute available nahi hai. Is item ke bina continue karein?")
+            if provisional:
+                lines.append(f"\nProposed basket total: ₹{provisional['total']:.0f}.")
+            lines.append("Approve karne ke liye 'haan' ya bina unavailable item ke liye 'rehne do' boliye.")
 
             return {
                 "reply": "\n".join(lines),

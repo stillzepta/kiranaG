@@ -258,7 +258,7 @@
         <option value="9876543210">Rahul Sharma (9876543210)</option>
         <option value="9811223344">Priya Verma (9811223344)</option>
       </select>
-      <button class="btn-reset" onclick="resetDemo()">Reset Demo</button>
+      <button id="resetButton" class="btn-reset" onclick="resetDemo()">Reset Demo</button>
     </div>
   </header>
 
@@ -309,6 +309,14 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
     let currentTab = 'trace';
     let lastTrace = [];
     let storeState = null;
+    let resetInProgress = false;
+    let activeActions = 0;
+    const initialGreeting = 'Namaste Rahul bhai! 🙏 Sharma Kirana Store mein aapka swagat hai.\nAaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)';
+
+    function setActionBusy(delta) {
+      activeActions += delta;
+      document.getElementById('resetButton').disabled = resetInProgress || activeActions > 0;
+    }
 
     function switchTab(tab, el) {
       currentTab = tab;
@@ -336,12 +344,15 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
     }
 
     async function sendMessage() {
+      if (resetInProgress) return;
       const input = document.getElementById('msgInput');
       const text = input.value.trim();
       if (!text) return;
       input.value = '';
       addChatMessage(text, 'user');
 
+      setActionBusy(1);
+      try {
       const customer = document.getElementById('customerSelect').value;
       const res = await fetch('/api/chat', {
         method: 'POST',
@@ -352,11 +363,13 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
       addChatMessage(data.reply, 'bot');
       lastTrace = data.mcp_trace || [];
       await refreshState();
+      } finally { setActionBusy(-1); }
     }
 
     async function refreshState() {
       const customer = document.getElementById('customerSelect').value;
       const res = await fetch(`/api/state?customer=${encodeURIComponent(customer)}`);
+      if (!res.ok) throw new Error(`Could not refresh demo state (${res.status})`);
       storeState = await res.json();
 
       document.getElementById('traceCount').textContent = lastTrace.length;
@@ -367,16 +380,33 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
     }
 
     async function markSent(draftId) {
-      await fetch(`/api/drafts/${draftId}/send`, { method: 'POST' });
-      await refreshState();
+      if (resetInProgress) return;
+      setActionBusy(1);
+      try {
+        await fetch(`/api/drafts/${draftId}/send`, { method: 'POST' });
+        await refreshState();
+      } finally { setActionBusy(-1); }
     }
 
     async function resetDemo() {
-      await fetch('/api/reset', { method: 'POST' });
-      lastTrace = [];
-      document.getElementById('chatMessages').innerHTML =
-        `<div class="msg bot">Demo reset! 🔄 Sharma Kirana Store fresh state mein hai.\nTry: "Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha."<div class="msg-meta">Kirana Agent</div></div>`;
-      await refreshState();
+      if (resetInProgress || activeActions) return;
+      resetInProgress = true;
+      setActionBusy(0);
+      try {
+        const res = await fetch('/api/reset', { method: 'POST' });
+        if (!res.ok) throw new Error(`Reset failed (${res.status})`);
+        document.getElementById('customerSelect').value = '9876543210';
+        document.getElementById('msgInput').value = '';
+        document.getElementById('chatMessages').replaceChildren();
+        addChatMessage(initialGreeting, 'bot');
+        lastTrace = [];
+        await refreshState();
+      } catch (error) {
+        alert(`Could not reset the demo: ${error.message}. Please try again.`);
+      } finally {
+        resetInProgress = false;
+        setActionBusy(0);
+      }
     }
 
     function renderTab() {

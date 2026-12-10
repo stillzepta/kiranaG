@@ -26,9 +26,6 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
 
 def init_db(db_path: str | None = None, reset: bool = False) -> str:
     path = db_path or get_db_path()
-    if reset and os.path.exists(path):
-        os.remove(path)
-
     conn = get_connection(path)
     cur = conn.cursor()
 
@@ -109,6 +106,13 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
         """
     )
 
+    # This database is the demo store. Reset its data in one transaction so
+    # connected MCP servers never observe a partially recreated database.
+    if reset:
+        for table in ("customer_purchases", "bills", "supplier_drafts", "products", "customers", "suppliers"):
+            cur.execute(f"DELETE FROM {table}")
+        cur.execute("DELETE FROM sqlite_sequence WHERE name = 'customer_purchases'")
+
     # Seed only if empty
     existing = cur.execute("SELECT COUNT(*) FROM products").fetchone()[0]
     if existing == 0:
@@ -160,7 +164,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "noodles",
             "packet",
             14.0,
-            18,
+            8,
             6,
             json.dumps(["maggi", "maggie", "masala maggi", "noodles", "2 minute noodles"]),
             json.dumps(["prod_yippee", "prod_topramen"]),

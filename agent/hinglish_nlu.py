@@ -82,6 +82,7 @@ class ParsedItem:
     query: str
     quantity: int = 1
     is_memory_ref: bool = False
+    product_id: str | None = None
 
 
 @dataclass
@@ -202,7 +203,7 @@ def _parse_chunk(chunk: str) -> ParsedItem | None:
     # If it's a memory ref like "woh wala biscuit jo pichli baar liya tha", extract core hint
     if is_memory_ref:
         # Keep the meaningful noun if present (e.g., biscuit, doodh, chai)
-        for noun in ("biscuit", "biskut", "doodh", "milk", "maggi", "noodles", "chai", "tea", "atta", "butter"):
+        for noun in ("biscuit", "biskut", "cookies", "doodh", "milk", "maggi", "noodles", "chai", "tea", "atta", "butter"):
             if noun in lower:
                 query = noun
                 break
