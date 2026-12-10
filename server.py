@@ -57,7 +57,9 @@ async def get_state(customer: str = "9876543210") -> dict:
     prof = await hub.call_tool("get_customer_profile", {"identifier": customer})
 
     history = {"purchases": []}
+    insights = {"behavior": [], "suggestions": []}
     if prof.get("found"):
+        insights = await hub.call_tool("get_customer_suggestions", {"customer_id": prof["customer"]["id"]})
         history = await hub.call_tool(
             "get_purchase_history",
             {"customer_id": prof["customer"]["id"], "limit": 10},
@@ -72,6 +74,8 @@ async def get_state(customer: str = "9876543210") -> dict:
         "drafts": drafts.get("drafts", []),
         "customer": prof.get("customer"),
         "customer_history": history.get("purchases", []),
+        "customer_behavior": insights.get("behavior", []),
+        "customer_suggestions": insights.get("suggestions", []),
     }
 
 

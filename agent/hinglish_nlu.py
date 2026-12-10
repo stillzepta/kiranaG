@@ -137,6 +137,9 @@ def parse_message(text: str, has_pending_substitute: bool = False) -> ParsedInte
     if cleaned_for_greet in ("hi", "hello", "namaste", "hey", "bhaiya", "namaste bhaiya", "hi bhaiya"):
         return ParsedIntent(intent="greeting", raw_text=raw)
 
+    if any(p in lower for p in ("suggest", "recommend", "kya suggest", "kya recommend")):
+        return ParsedIntent(intent="suggestions", raw_text=raw)
+
     # 4. History check (only if not ordering items)
     if any(p in lower for p in ("history", "pichla bill", "last bill", "mera bill")) and not any(
         c in lower for c in (",", " aur ", "chahiye", "de do", "maggi", "doodh")

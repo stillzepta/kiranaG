@@ -30,17 +30,12 @@ class KiranaAgent:
 
         # 1. Identify customer via Customer Memory MCP
         prof_res = await self.hub.call_tool(
-            "get_customer_profile", {"identifier": customer_identifier}, trace=trace
+            "get_or_create_customer", {"identifier": customer_identifier}, trace=trace
         )
         if prof_res.get("found"):
             customer = prof_res["customer"]
         else:
-            customer = {
-                "id": "cust_walkin",
-                "name": customer_identifier or "Customer",
-                "nickname": "ji",
-                "phone": customer_identifier,
-            }
+            return {"reply": "Please provide a customer identifier.", "mcp_trace": trace}
 
         cust_id = customer["id"]
         cust_nick = customer.get("nickname") or customer["name"].split()[0]
@@ -49,15 +44,21 @@ class KiranaAgent:
 
         parsed: ParsedIntent = parse_message(message, has_pending_substitute=has_pending_sub)
 
-        if parsed.intent == "greeting":
-            return {
-                "reply": (
-                    f"Namaste {cust_nick}! 🙏 Sharma Kirana Store mein aapka swagat hai.\n"
-                    "Bataiye aaj kya pack karna hai? (Jaise: '2 Maggi, ek doodh, aur pichli baar wala biscuit')"
-                ),
-                "mcp_trace": trace,
-                "customer": customer,
-            }
+        if parsed.intent in ("greeting", "suggestions"):
+            result = await self.hub.call_tool(
+                "get_customer_suggestions", {"customer_id": cust_id}, trace=trace
+            )
+            suggestions = result.get("suggestions", [])
+            lines = [f"Namaste {cust_nick}! 🙏 Sharma Kirana Store mein aapka swagat hai."]
+            if suggestions:
+                lines.append("Aapke pichle orders se kuch suggestions:")
+                for item in suggestions:
+                    lines.append(f"• {item['name']} — ₹{item['price']:.0f} ({item['order_count']} previous order(s))")
+                lines.append("Chahiye toh item ka naam aur quantity bataiye.")
+            else:
+                lines.append("Abhi koi in-stock past-order suggestion nahi hai. Aaj kya pack karna hai?")
+            return {"reply": "\n".join(lines), "mcp_trace": trace,
+                    "customer": customer, "suggestions": suggestions}
 
         if parsed.intent == "low_stock_check":
             low_res = await self.hub.call_tool("get_low_stock_products", {}, trace=trace)

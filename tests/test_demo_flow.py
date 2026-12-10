@@ -26,6 +26,22 @@ async def run_e2e_test() -> None:
 
         agent = KiranaAgent(hub)
 
+        # Suggestions reflect history, stock, and customer identity.
+        suggestions = await agent.handle_message("9876543210", "suggest items")
+        assert any(item["product_id"] == "prod_maggi" for item in suggestions["suggestions"])
+        assert all(item["product_id"] != "prod_goodday" for item in suggestions["suggestions"])
+        newcomer = await agent.handle_message("9000000000", "hello")
+        assert newcomer["suggestions"] == []
+        other = await agent.handle_message("9000000001", "hello")
+        assert newcomer["customer"]["id"] != other["customer"]["id"]
+        new_order = await agent.handle_message("9000000000", "2 maggi")
+        assert new_order.get("bill")
+        new_suggestions = await agent.handle_message("9000000000", "suggest items")
+        assert new_suggestions["suggestions"][0]["total_quantity"] == 2
+        assert (await agent.handle_message("9000000001", "hello"))["suggestions"] == []
+        # Restore inventory for the demo scenario.
+        init_db(reset=True)
+
         # Step 1: Judge Demo Challenge
         r1 = await agent.handle_message(
             "9876543210",
@@ -37,7 +53,7 @@ async def run_e2e_test() -> None:
         assert "Mom's Magic" in r1["reply"]
         assert r1.get("pending_substitute")
         tools_1 = {t["tool"] for t in r1["mcp_trace"]}
-        assert {"get_customer_profile", "recall_last_item", "search_product", "check_availability", "suggest_alternatives", "calculate_bill"}.issubset(tools_1)
+        assert {"get_or_create_customer", "recall_last_item", "search_product", "check_availability", "suggest_alternatives", "calculate_bill"}.issubset(tools_1)
 
         # Step 2: Confirm substitute
         r2 = await agent.handle_message("9876543210", "Haan Mom's Magic de do")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -22,6 +23,8 @@ def get_customer_profile(identifier: str) -> dict:
     """Look up a regular customer by ID, phone number, or name/nickname."""
     init_db()
     q = identifier.strip().lower()
+    if not q:
+        return {"found": False, "identifier": identifier}
     conn = get_connection()
     rows = conn.execute("SELECT * FROM customers").fetchall()
     conn.close()
@@ -31,12 +34,54 @@ def get_customer_profile(identifier: str) -> dict:
         if (
             c["id"].lower() == q
             or c["phone"].lower() == q
-            or q in c["name"].lower()
-            or (c.get("nickname") and q in c["nickname"].lower())
+            or q == c["name"].lower()
+            or (c.get("nickname") and q == c["nickname"].lower())
         ):
             return {"found": True, "customer": c}
 
     return {"found": False, "identifier": identifier}
+
+
+@mcp.tool()
+def get_or_create_customer(identifier: str) -> dict:
+    """Find or create a customer so purchase history stays separate per identifier."""
+    identifier = identifier.strip()
+    if not identifier:
+        return {"found": False, "error": "Customer identifier is required"}
+    profile = get_customer_profile(identifier)
+    if profile.get("found"):
+        return profile
+    conn = get_connection()
+    customer_id = "cust_" + uuid.uuid4().hex
+    conn.execute(
+        "INSERT INTO customers (id, name, phone, nickname, created_at) VALUES (?, ?, ?, ?, ?)",
+        (customer_id, identifier, identifier, None, datetime.now().isoformat()),
+    )
+    conn.commit()
+    customer = row_to_dict(conn.execute("SELECT * FROM customers WHERE id = ?", (customer_id,)).fetchone())
+    conn.close()
+    return {"found": True, "customer": customer, "created": True}
+
+
+@mcp.tool()
+def get_customer_suggestions(customer_id: str, limit: int = 3) -> dict:
+    """Summarize purchase behavior and suggest previously purchased, in-stock products."""
+    init_db()
+    conn = get_connection()
+    rows = conn.execute(
+        """SELECT p.id AS product_id, p.name, p.category, p.price, p.stock, p.unit,
+                  COUNT(DISTINCT COALESCE(cp.bill_id, 'purchase-' || cp.id)) AS order_count,
+                  SUM(cp.quantity) AS total_quantity, MAX(cp.purchased_at) AS last_purchased
+           FROM customer_purchases cp JOIN products p ON p.id = cp.product_id
+           WHERE cp.customer_id = ?
+           GROUP BY p.id
+           ORDER BY order_count DESC, last_purchased DESC, p.name ASC""",
+        (customer_id,),
+    ).fetchall()
+    conn.close()
+    behavior = [row_to_dict(row) for row in rows]
+    suggestions = [item for item in behavior if item["stock"] > 0][:max(0, min(limit, 20))]
+    return {"customer_id": customer_id, "behavior": behavior, "suggestions": suggestions}
 
 
 @mcp.tool()

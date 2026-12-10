@@ -277,6 +277,7 @@
         <button class="chip" onclick="sendQuick('Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha.')">🎯 Judge Demo Challenge</button>
         <button class="chip" onclick="sendQuick('Haan Mom\'s Magic de do')">🍪 Confirm Mom's Magic</button>
         <button class="chip" onclick="sendQuick('Bhaiya kya kam hai store mein?')">⚠️ Low Stock</button>
+        <button class="chip" onclick="sendQuick('Suggest items from my past orders')">✨ My suggestions</button>
         <button class="chip" onclick="sendQuick('Supplier ko reorder bhejo')">📦 Draft Reorder</button>
       </div>
 
@@ -421,10 +422,22 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
       } else if (currentTab === 'memory') {
         const c = storeState.customer || {};
         const hist = storeState.customer_history || [];
+        const behavior = storeState.customer_behavior || [];
+        const suggestions = storeState.customer_suggestions || [];
         el.innerHTML = `
           <div class="card">
             <div class="card-head">🧠 ${c.name || 'Customer'} (${c.phone || ''})</div>
             <div class="mono">${JSON.stringify(c.preferences || {}, null, 2)}</div>
+          </div>
+          <div class="card">
+            <div class="card-head">Suggested from past orders</div>
+            ${suggestions.map(item => `<p>${item.name} — ₹${item.price} (${item.order_count} previous order(s))</p>`).join('') || '<p>No in-stock suggestions yet.</p>'}
+          </div>
+          <div class="card">
+            <div class="card-head">Purchase behavior</div>
+            <table><thead><tr><th>Item</th><th>Orders</th><th>Units</th><th>Stock</th></tr></thead><tbody>
+              ${behavior.map(item => `<tr><td>${item.name}</td><td>${item.order_count}</td><td>${item.total_quantity}</td><td>${item.stock}</td></tr>`).join('')}
+            </tbody></table>
           </div>
           <div class="card">
             <div class="card-head">Recent Purchase History</div>
