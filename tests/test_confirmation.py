@@ -1,0 +1,57 @@
+"""Check quote actions and transactional checkout against the app and MCP servers."""
+import os
+import sys
+import tempfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+with tempfile.TemporaryDirectory() as directory:
+    os.environ['KIRANA_DB_PATH'] = str(Path(directory) / 'demo.db')
+    from fastapi.testclient import TestClient
+    from db.store_db import get_connection
+    from mcp_servers.billing_server import checkout_quote
+    from server import app
+    with TestClient(app) as client:
+        def reset():
+            assert client.post('/api/reset').status_code == 200
+        def chat(message, customer='9876543210', quote_id=None):
+            response = client.post('/api/chat', json={'customer': customer, 'message': message, 'quote_id': quote_id})
+            assert response.status_code == 200
+            return response.json()
+        def state(): return client.get('/api/state').json()
+        def order(): return chat('Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha.')
+        def stock(s): return {p['id']: p['stock'] for p in s['inventory']}
+        reset()
+        assert 'Confirm Mom' not in client.get('/').text
+        before = state(); quote = order(); q = quote['quote']
+        assert quote['provisional_bill']['total'] == 76 and "Mom's Magic" in quote['reply']
+        assert stock(before) == stock(state()) and before['bills'] == state()['bills']
+        mismatch = chat('Haan, Tiger de do', quote_id=q['quote_id'])
+        assert mismatch.get('quote') and not mismatch.get('bill')
+        result = chat("Haan, Mom's Magic de do", quote_id=q['quote_id'])
+        assert result['bill']['total'] == 76
+        retry = checkout_quote(q['quote_id'], result['customer']['id'], q['items'])
+        assert retry == result['bill']
+        duplicate = chat('confirm order', quote_id=q['quote_id'])
+        assert duplicate['bill'] == result['bill']
+        after = state(); assert stock(before)['prod_maggi'] - stock(after)['prod_maggi'] == 2
+        assert len(after['bills']) == len(before['bills']) + 1
+        reset(); q = order()['quote']
+        removed = chat('biscuit rehne do', quote_id=q['quote_id'])
+        assert removed['provisional_bill']['total'] == 56 and removed['quote']['quote_id'] != q['quote_id']
+        assert len(state()['bills']) == 1
+        assert chat('haan', quote_id=removed['quote']['quote_id'])['bill']['total'] == 56
+        reset(); q = order()['quote']; chat('cancel', quote_id=q['quote_id'])
+        assert not chat('haan', quote_id=q['quote_id']).get('bill')
+        assert not chat('haan', customer='9811223344').get('bill')
+        reset(); q = order()['quote']; before = state()
+        conn = get_connection(); conn.execute("UPDATE products SET price = 25 WHERE id = 'prod_moms_magic'"); conn.commit(); conn.close()
+        changed = chat('haan', quote_id=q['quote_id'])
+        assert changed['provisional_bill']['total'] == 81 and changed['quote']['quote_id'] != q['quote_id']
+        assert stock(before) == stock(state()) and before['bills'] == state()['bills']
+        reset(); q = order()['quote']; before = state()
+        conn = get_connection(); conn.execute("UPDATE products SET stock = 0 WHERE id = 'prod_moms_magic'"); conn.commit(); conn.close()
+        changed = chat('haan', quote_id=q['quote_id'])
+        assert changed['provisional_bill']['total'] == 56 and 'stock' in changed['reply']
+        assert len(state()['bills']) == len(before['bills']) and stock(state())['prod_maggi'] == stock(before)['prod_maggi']
+        print('Confirmation, retry, cancellation, customer isolation, stock and price checks passed.')

@@ -38,6 +38,7 @@ app = FastAPI(title="Kirana Store MCP Agent", lifespan=lifespan)
 class ChatRequest(BaseModel):
     customer: str = "9876543210"
     message: str
+    quote_id: str | None = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -48,7 +49,12 @@ async def index() -> str:
 @app.post("/api/chat")
 async def chat(req: ChatRequest) -> dict:
     async with demo_lock:
-        return await agent.handle_message(req.customer, req.message)
+        result = await agent.handle_message(req.customer, req.message, req.quote_id)
+        customer = result.get("customer")
+        pending = agent.pending_orders.get(customer["id"]) if customer else None
+        if pending and "quote" not in result:
+            result["quote"] = agent._quote_info(pending)
+        return result
 
 
 @app.get("/api/state")

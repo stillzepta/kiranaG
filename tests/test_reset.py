@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as directory:
         conn.execute("UPDATE products SET stock = 0 WHERE category = 'biscuits'")
         conn.commit(); conn.close()
         result = client.post('/api/chat', json={'customer':'9876543210','message':'2 Maggi, pichli baar wala biscuit'}).json()
-        assert 'bina continue' in result['reply'] and result['provisional_bill']['total'] == 28
+        assert 'Koi substitute' in result['reply'] and result['provisional_bill']['total'] == 28
         reset()
         result = client.post('/api/chat', json={'customer':'new customer','message':'2 Maggi, pichli baar wala biscuit'}).json()
         assert result.get('clarification_required') and 'Naam bataiye' in result['reply']

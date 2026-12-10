@@ -78,6 +78,12 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
             FOREIGN KEY (customer_id) REFERENCES customers(id)
         );
 
+        CREATE TABLE IF NOT EXISTS checkout_receipts (
+            quote_id TEXT PRIMARY KEY,
+            customer_id TEXT NOT NULL,
+            receipt_json TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS customer_purchases (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             customer_id TEXT NOT NULL,
@@ -109,7 +115,7 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
     # This database is the demo store. Reset its data in one transaction so
     # connected MCP servers never observe a partially recreated database.
     if reset:
-        for table in ("customer_purchases", "bills", "supplier_drafts", "products", "customers", "suppliers"):
+        for table in ("checkout_receipts", "customer_purchases", "bills", "supplier_drafts", "products", "customers", "suppliers"):
             cur.execute(f"DELETE FROM {table}")
         cur.execute("DELETE FROM sqlite_sequence WHERE name = 'customer_purchases'")
 

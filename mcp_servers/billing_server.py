@@ -127,6 +127,76 @@ def generate_bill(
 
 
 @mcp.tool()
+def checkout_quote(quote_id: str, customer_id: str, items: list[dict]) -> dict:
+    """Atomically validate, bill, deduct stock and record a quoted order once."""
+    init_db()
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT customer_id, receipt_json FROM checkout_receipts WHERE quote_id = ?", (quote_id,)).fetchone()
+        if existing:
+            if existing["customer_id"] != customer_id:
+                return {"success": False, "error": "Quote belongs to another customer"}
+            return json.loads(existing["receipt_json"])
+        if not items or not quote_id:
+            return {"success": False, "error": "Empty quote"}
+        grouped = {}
+        for item in items:
+            pid, qty = item.get("product_id"), int(item.get("qty", 0))
+            if not pid or qty <= 0:
+                return {"success": False, "error": "Invalid quote item"}
+            if pid in grouped and grouped[pid]["unit_price"] != item["unit_price"]:
+                return {"success": False, "error": "Conflicting quoted prices"}
+            if pid not in grouped:
+                grouped[pid] = dict(item, qty=qty)
+            else:
+                grouped[pid]["qty"] += qty
+        changes = []
+        for pid, item in grouped.items():
+            row = conn.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+            if not row:
+                changes.append({"product_id": pid, "reason": "product unavailable"})
+            elif row["stock"] < item["qty"]:
+                changes.append({"product_id": pid, "name": row["name"], "reason": "stock", "stock": row["stock"], "requested": item["qty"]})
+            elif float(row["price"]) != float(item["unit_price"]):
+                changes.append({"product_id": pid, "name": row["name"], "reason": "price", "old_price": item["unit_price"], "price": row["price"]})
+        if changes:
+            return {"success": False, "changes": changes}
+        lines, total = _compute_lines(list(grouped.values()), conn)
+        count = conn.execute("SELECT COUNT(*) FROM bills").fetchone()[0]
+        while conn.execute("SELECT 1 FROM bills WHERE id = ?", (f"BILL-{1001 + count}",)).fetchone():
+            count += 1
+        bill_id = f"BILL-{1001 + count}"
+        now = datetime.now().isoformat()
+        customer = conn.execute("SELECT name FROM customers WHERE id = ?", (customer_id,)).fetchone()
+        if not customer:
+            return {"success": False, "error": "Customer not found"}
+        conn.execute("INSERT INTO bills VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (bill_id, customer_id, json.dumps(lines), total, 0, total, "UPI/Cash", "confirmed", now))
+        low_ids = []
+        for line in lines:
+            conn.execute("UPDATE products SET stock = stock - ? WHERE id = ?", (line["qty"], line["product_id"]))
+            product = conn.execute("SELECT * FROM products WHERE id = ?", (line["product_id"],)).fetchone()
+            if product["stock"] <= product["low_stock_threshold"]:
+                low_ids.append(line["product_id"])
+            conn.execute("""INSERT INTO customer_purchases
+                (customer_id, bill_id, product_id, product_name, category, quantity, unit_price, purchased_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (customer_id, bill_id, line["product_id"], product["name"], product["category"], line["qty"], line["unit_price"], now))
+        receipt_lines = [f"🧾 *Sharma Kirana Store — {bill_id}*", f"Customer: {customer['name']}", ""]
+        receipt_lines += [f"{i}. {line['name']} × {line['qty']} = ₹{line['line_total']:.0f}" for i, line in enumerate(lines, 1)]
+        receipt_lines += ["", f"*Total: ₹{total:.0f}* (UPI/Cash)"]
+        result = {"success": True, "quote_id": quote_id, "bill_id": bill_id, "customer_id": customer_id,
+                  "customer_name": customer["name"], "items": lines, "subtotal": total, "discount": 0,
+                  "total": total, "payment_mode": "UPI/Cash", "created_at": now,
+                  "receipt_text": "\n".join(receipt_lines), "low_stock_ids": low_ids}
+        conn.execute("INSERT INTO checkout_receipts VALUES (?, ?, ?)", (quote_id, customer_id, json.dumps(result)))
+        conn.commit()
+        return result
+    finally:
+        conn.close()
+
+
+@mcp.tool()
 def get_bill(bill_id: str) -> dict:
     """Fetch a bill by its bill_id."""
     init_db()

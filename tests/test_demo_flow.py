@@ -35,6 +35,8 @@ async def run_e2e_test() -> None:
         other = await agent.handle_message("9000000001", "hello")
         assert newcomer["customer"]["id"] != other["customer"]["id"]
         new_order = await agent.handle_message("9000000000", "2 maggi")
+        assert new_order.get("quote")
+        new_order = await agent.handle_message("9000000000", "haan")
         assert new_order.get("bill")
         new_suggestions = await agent.handle_message("9000000000", "suggest items")
         assert new_suggestions["suggestions"][0]["total_quantity"] == 2
@@ -49,7 +51,7 @@ async def run_e2e_test() -> None:
         )
         print("TURN 1 REPLY:\n", r1["reply"], "\n")
         assert "Good Day" in r1["reply"]
-        assert "out of stock" in r1["reply"].lower()
+        assert "available nahi" in r1["reply"].lower()
         assert "Mom's Magic" in r1["reply"]
         assert r1.get("pending_substitute")
         tools_1 = {t["tool"] for t in r1["mcp_trace"]}
@@ -62,7 +64,7 @@ async def run_e2e_test() -> None:
         assert r2["bill"]["total"] == 76.0  # 2*14 + 28 + 20
         assert len(r2.get("supplier_drafts", [])) >= 1
         tools_2 = {t["tool"] for t in r2["mcp_trace"]}
-        assert {"update_inventory", "generate_bill", "record_purchase", "get_low_stock_products", "draft_reorder_message"}.issubset(tools_2)
+        assert {"checkout_quote", "get_low_stock_products", "draft_reorder_message"}.issubset(tools_2)
 
         # Step 3: Verify inventory actually updated
         maggi = await hub.call_tool("check_availability", {"product_id": "prod_maggi", "quantity": 1})

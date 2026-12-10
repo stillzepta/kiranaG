@@ -254,7 +254,7 @@
     </div>
     <div class="header-actions">
       <label style="font-size:12px; color:var(--muted);">Customer:</label>
-      <select id="customerSelect" onchange="refreshState()">
+      <select id="customerSelect" onchange="changeCustomer()">
         <option value="9876543210">Rahul Sharma (9876543210)</option>
         <option value="9811223344">Priya Verma (9811223344)</option>
       </select>
@@ -275,7 +275,6 @@
 
       <div class="quick-prompts">
         <button class="chip" onclick="sendQuick('Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha.')">🎯 Judge Demo Challenge</button>
-        <button class="chip" onclick="sendQuick('Haan Mom\'s Magic de do')">🍪 Confirm Mom's Magic</button>
         <button class="chip" onclick="sendQuick('Bhaiya kya kam hai store mein?')">⚠️ Low Stock</button>
         <button class="chip" onclick="sendQuick('Suggest items from my past orders')">✨ My suggestions</button>
         <button class="chip" onclick="sendQuick('Supplier ko reorder bhejo')">📦 Draft Reorder</button>
@@ -311,11 +310,15 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
     let storeState = null;
     let resetInProgress = false;
     let activeActions = 0;
+    let activeQuote = null;
+    let selectedCustomer = document.getElementById('customerSelect').value;
     const initialGreeting = 'Namaste Rahul bhai! 🙏 Sharma Kirana Store mein aapka swagat hai.\nAaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)';
 
     function setActionBusy(delta) {
       activeActions += delta;
       document.getElementById('resetButton').disabled = resetInProgress || activeActions > 0;
+      document.getElementById('customerSelect').disabled = resetInProgress || activeActions > 0;
+      document.querySelectorAll('.quote-actions button').forEach(button => button.disabled = resetInProgress || activeActions > 0);
     }
 
     function switchTab(tab, el) {
@@ -336,6 +339,7 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
       div.appendChild(meta);
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
+      return div;
     }
 
     function sendQuick(text) {
@@ -344,7 +348,7 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
     }
 
     async function sendMessage() {
-      if (resetInProgress) return;
+      if (resetInProgress || activeActions) return;
       const input = document.getElementById('msgInput');
       const text = input.value.trim();
       if (!text) return;
@@ -357,12 +361,51 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customer, message: text })
+        body: JSON.stringify({ customer, message: text, quote_id: activeQuote?.quote_id || null })
       });
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
       const data = await res.json();
-      addChatMessage(data.reply, 'bot');
+      document.querySelectorAll('.quote-actions').forEach(el => el.remove());
+      activeQuote = data.quote || null;
+      const messageEl = addChatMessage(data.reply, 'bot');
+      if (activeQuote) {
+        const actions = document.createElement('div');
+        actions.className = 'quote-actions';
+        const addAction = (label, text) => {
+          const button = document.createElement('button');
+          button.className = 'chip'; button.textContent = label;
+          button.onclick = () => sendQuick(text);
+          actions.appendChild(button);
+        };
+        addAction('Confirm order', 'confirm order');
+        addAction('Cancel', 'cancel');
+        if (activeQuote.remove_biscuit) addAction('Remove biscuit', 'biscuit rehne do');
+        messageEl.appendChild(actions);
+      }
       lastTrace = data.mcp_trace || [];
       await refreshState();
+      } catch (error) { addChatMessage('Request failed. Please try again.', 'bot'); }
+      finally { setActionBusy(-1); }
+    }
+
+    async function changeCustomer() {
+      const next = document.getElementById('customerSelect').value;
+      const previousQuote = activeQuote;
+      activeQuote = null;
+      document.querySelectorAll('.quote-actions').forEach(el => el.remove());
+      setActionBusy(1);
+      try {
+        if (previousQuote) {
+          const res = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({customer: selectedCustomer, message: 'cancel', quote_id: previousQuote.quote_id})});
+          if (!res.ok) throw new Error('Could not cancel previous quote');
+        }
+        selectedCustomer = next;
+        await refreshState();
+      } catch (error) {
+        document.getElementById('customerSelect').value = selectedCustomer;
+        activeQuote = previousQuote;
+        alert(error.message + '. Please retry.');
       } finally { setActionBusy(-1); }
     }
 
@@ -396,6 +439,8 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
         const res = await fetch('/api/reset', { method: 'POST' });
         if (!res.ok) throw new Error(`Reset failed (${res.status})`);
         document.getElementById('customerSelect').value = '9876543210';
+        selectedCustomer = '9876543210';
+        activeQuote = null;
         document.getElementById('msgInput').value = '';
         document.getElementById('chatMessages').replaceChildren();
         addChatMessage(initialGreeting, 'bot');
