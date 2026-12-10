@@ -29,11 +29,12 @@ class KiranaAgent:
         self.hub = hub
         self.pending_orders: dict[str, PendingOrder] = {}
         self.pending_recall: dict[str, dict[str, Any]] = {}
+        self.pending_recipes: dict[str, list[ParsedItem]] = {}
         self.deepseek = DeepSeekClient()
         init_db()
 
     def reset_state(self) -> None:
-        self.pending_orders.clear(); self.pending_recall.clear()
+        self.pending_orders.clear(); self.pending_recall.clear(); self.pending_recipes.clear()
 
     def _load_cart(self, customer_id: str):
         init_db(); conn = get_connection()
@@ -67,7 +68,7 @@ class KiranaAgent:
         if cart: cart.customer_name=customer["name"]; self.pending_orders[cid]=cart
         lower=message.strip().lower()
         if re.search(r"\b(cancel|cancelled|radd)\b", lower):
-            self._clear_cart(cid); return {"reply":"Order cancel kar diya. Kya order karna hai?","customer":customer,"cart_cancelled":True,"mcp_trace":trace}
+            self._clear_cart(cid); self.pending_recipes.pop(cid, None); return {"reply":"Order cancel kar diya. Kya order karna hai?","customer":customer,"cart_cancelled":True,"mcp_trace":trace}
         if not cart and quote_id and re.fullmatch(r"(?:confirm(?: order)?|haan|yes|ok)[.!]?", lower):
             receipt = await self.hub.call_tool(
                 "checkout_quote", {"quote_id": quote_id, "customer_id": cid, "items": []}, trace=trace
@@ -100,7 +101,15 @@ class KiranaAgent:
                 "customer": customer,
                 "mcp_trace": trace,
             }
+        if cid in self.pending_recipes and re.fullmatch(
+            r"(?:add all(?: ingredients)?|order all|sab (?:add|de do|dedo|daal do|dal do)(?: kar do| kardo)?|haan sab(?: de do)?)[.!]?",
+            lower,
+        ):
+            recipe_items = self.pending_recipes.pop(cid)
+            return await self._process_order(customer, recipe_items, trace, existing_cart=cart)
         parsed=parse_message(message)
+        recipe_dish = parsed.dish
+        recipe_intro = ""
         if self.deepseek.enabled:
             inv_names = [p["name"] for p in (await self.hub.call_tool("list_inventory", {}, trace=trace)).get("products", [])]
             ai = await self.deepseek.parse_order(message, catalog_names=inv_names)
@@ -113,7 +122,21 @@ class KiranaAgent:
                     return {"reply": "Order cancel kar diya. Kya order karna hai?", "customer": customer, "cart_cancelled": True, "mcp_trace": trace}
                 if ai_intent == "confirm" and cart:
                     return await self._checkout(customer, nick, cart, trace)
-                if ai_intent in ("order", "availability_check") and ai.get("items"):
+                if ai_intent == "recipe" and ai.get("items"):
+                    parsed.items = [
+                        ParsedItem(
+                            raw=i.get("raw", i.get("query", "")),
+                            query=i.get("query", ""),
+                            quantity=max(1, int(i.get("quantity", 1))),
+                            is_memory_ref=False,
+                        )
+                        for i in ai["items"]
+                        if i.get("query") or i.get("raw")
+                    ]
+                    parsed.intent = "recipe"
+                    recipe_dish = (ai.get("dish") or "").strip() or recipe_dish or "your dish"
+                    recipe_intro = (ai.get("reply") or "").strip()
+                elif ai_intent in ("order", "availability_check") and ai.get("items"):
                     parsed.items = [
                         ParsedItem(
                             raw=i.get("raw", i.get("query", "")),
@@ -124,6 +147,8 @@ class KiranaAgent:
                         for i in ai["items"]
                     ]
                     parsed.intent = ai_intent
+        if parsed.intent == "recipe":
+            return await self._handle_recipe(customer, nick, recipe_dish or "your dish", parsed.items, trace, intro=recipe_intro)
         if parsed.intent == "availability_check":
             return await self._handle_availability(customer, nick, parsed.items, trace)
         if parsed.intent!="order": return {"reply":f"Maaf kijiye {nick}, item aur quantity bataiye.","customer":customer,"mcp_trace":trace}
@@ -145,9 +170,96 @@ class KiranaAgent:
             cats.add("beverages")
         if any(w in q for w in ("bread", "roti", "bun")):
             cats.add("bread")
-        if any(w in q for w in ("atta", "sugar", "cheeni", "rice", "dal")):
+        if any(w in q for w in ("atta", "sugar", "cheeni", "rice", "dal", "maida", "oil", "masala", "salt", "namak")):
             cats.add("staples")
+        if any(w in q for w in ("veggie", "vegetable", "sabzi", "onion", "pyaz", "cabbage", "carrot", "tomato", "capsicum")):
+            cats.add("vegetables")
         return cats
+
+    async def _handle_recipe(
+        self,
+        customer: dict[str, Any],
+        nick: str,
+        dish: str,
+        items: list[ParsedItem],
+        trace: list[dict[str, Any]],
+        intro: str = "",
+    ) -> dict[str, Any]:
+        cid = customer["id"]
+        available_products: list[dict[str, Any]] = []
+        seen_pids: set[str] = set()
+        unavailable: list[str] = []
+
+        for item in items:
+            q = (item.query or item.raw).strip()
+            if not q:
+                continue
+            search = await self.hub.call_tool("search_product", {"query": q}, trace=trace)
+            matches = search.get("matches", [])
+            stocked = [m for m in matches if m["stock"] >= item.quantity]
+            if not stocked:
+                label = item.raw or item.query
+                if label and label not in unavailable:
+                    unavailable.append(label)
+                continue
+            chosen = stocked[0]
+            pid = chosen["id"]
+            if pid in seen_pids:
+                continue
+            avail = await self.hub.call_tool(
+                "check_availability", {"product_id": pid, "quantity": item.quantity}, trace=trace
+            )
+            if avail.get("available"):
+                seen_pids.add(pid)
+                available_products.append(
+                    {
+                        "id": pid,
+                        "name": avail["name"],
+                        "price": avail["price"],
+                        "stock": avail["current_stock"],
+                        "unit": avail["unit"],
+                        "qty": item.quantity,
+                        "ingredient_label": item.raw or item.query,
+                    }
+                )
+            else:
+                label = item.raw or item.query
+                if label and label not in unavailable:
+                    unavailable.append(label)
+
+        if available_products:
+            self.pending_recipes[cid] = [
+                ParsedItem(raw=p["name"], query=p["name"], quantity=p["qty"], product_id=p["id"])
+                for p in available_products
+            ]
+        else:
+            self.pending_recipes.pop(cid, None)
+
+        header = intro or f"Wah {nick}! **{dish}** banane ke liye yeh ingredients lagenge:"
+        lines = [header]
+        if available_products:
+            lines.append("\n🛒 Store mein available ingredients:")
+            for p in available_products:
+                lines.append(f"• {p['name']} × {p['qty']} = ₹{p['price'] * p['qty']:.0f}")
+            bundle_total = sum(p["price"] * p["qty"] for p in available_products)
+            lines.append(f"Estimated total: ₹{bundle_total:.0f}")
+        if unavailable:
+            lines.append(f"\nℹ️ Store mein abhi nahi hai: {', '.join(unavailable)}")
+        if available_products:
+            lines.append("\nNeeche se pasand ke items add karein, ya sab ek saath order karne ke liye 'add all' bolein!")
+
+        return {
+            "reply": "\n".join(lines),
+            "customer": customer,
+            "recipe_bundle": {
+                "dish": dish,
+                "ingredients": [i.raw or i.query for i in items],
+                "available_products": available_products,
+                "unavailable": unavailable,
+                "bundle_total": round(sum(p["price"] * p["qty"] for p in available_products), 2),
+            },
+            "mcp_trace": trace,
+        }
 
     async def _recommend_similar_from_history(self, cid: str, query: str, min_qty: int, trace: list) -> list[dict]:
         hist_res = await self.hub.call_tool("get_purchase_history", {"customer_id": cid, "limit": 20}, trace=trace)
