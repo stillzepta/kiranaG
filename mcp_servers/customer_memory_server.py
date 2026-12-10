@@ -70,7 +70,7 @@ def get_customer_suggestions(customer_id: str, limit: int = 3) -> dict:
     init_db()
     conn = get_connection()
     rows = conn.execute(
-        """SELECT p.id AS product_id, p.name, p.category, p.price, p.stock, p.unit,
+        """SELECT p.id AS product_id, p.name, p.category, p.price_paise, p.stock, p.unit,
                   COUNT(DISTINCT COALESCE(cp.bill_id, 'purchase-' || cp.id)) AS order_count,
                   SUM(cp.quantity) AS total_quantity, MAX(cp.purchased_at) AS last_purchased
            FROM customer_purchases cp JOIN products p ON p.id = cp.product_id

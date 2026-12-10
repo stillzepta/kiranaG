@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import tempfile
 import sys
 from pathlib import Path
 
@@ -78,22 +80,23 @@ async def run_all_tests() -> None:
         assert moms["current_stock"] == 13
 
         hist = await hub.call_tool("get_purchase_history", {"customer_id": "cust_rahul", "limit": 10})
+        bill = r2["bill"]
         assert any(p["bill_id"] == bill["bill_id"] and p["product_id"] == "prod_moms_magic" for p in hist["purchases"])
 
-        assert len(r3.get("supplier_drafts", [])) >= 1
-        draft_id = r3["supplier_drafts"][0]["draft_id"]
+        assert len(r2.get("supplier_drafts", [])) >= 1
+        draft_id = r2["supplier_drafts"][0]["draft_id"]
         edited = await hub.call_tool("update_reorder_draft", {"draft_id": draft_id, "message_text": "Updated draft text"})
         assert edited["success"] is True
         assert edited["draft"]["message_text"] == "Updated draft text"
 
         # Turn 4: Duplicate confirmation -> idempotent replay, no duplicate bill or stock deduction!
-        r4 = await agent.handle_message("9876543210", "Confirm")
-        assert r4["bill"]["idempotent_replay"] is True
+        r4 = await agent.handle_message("9876543210", "Confirm", bill["quote_id"])
+        assert r4["bill"] == bill
         assert r4["bill"]["bill_id"] == bill["bill_id"]
         bills_after_dup = await hub.call_tool("list_recent_bills", {"limit": 10})
         assert len(bills_after_dup["bills"]) == 2
         maggi_after_dup = await hub.call_tool("check_availability", {"product_id": "prod_maggi", "quantity": 1})
-        assert maggi_after_dup["current_stock"] == 16
+        assert maggi_after_dup["current_stock"] == 6
 
         # =====================================================================
         # TEST 2: Cancellation
@@ -112,12 +115,12 @@ async def run_all_tests() -> None:
         init_db(reset=True)
         agent.reset_state()
         r_quote = await agent.handle_message("9876543210", "3 Amul Taaza")
-        assert r_quote.get("awaiting_confirmation") is True
+        assert r_quote.get("quote")
         # Simulate another customer buying 2 Amul Taaza (4 -> 2 left, so 3 requested fails!)
         await hub.call_tool("update_inventory", {"product_id": "prod_doodh_amul", "delta": -2})
         r_changed = await agent.handle_message("9876543210", "Confirm")
-        assert "sirf 2 bache hain" in r_changed["reply"]
-        assert r_changed.get("pending_substitute") is not None
+        assert "available: 2" in r_changed["reply"]
+        assert not r_changed.get("bill")
         # No bill created
         bills_changed = await hub.call_tool("list_recent_bills", {"limit": 10})
         assert len(bills_changed["bills"]) == 1
@@ -146,4 +149,6 @@ async def run_all_tests() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(run_all_tests())
+    with tempfile.TemporaryDirectory() as directory:
+        os.environ["KIRANA_DB_PATH"] = str(Path(directory) / "demo.db")
+        asyncio.run(run_all_tests())

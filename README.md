@@ -5,19 +5,20 @@ A browser-based ordering assistant and shopkeeper dashboard for a neighbourhood 
 ## Architecture (4 MCP Servers)
 
 1. **`kirana-inventory`** ([mcp_servers/inventory_server.py](mcp_servers/inventory_server.py))
-   - Resolves Hinglish aliases (`doodh`, `maggi`, `cheeni`), detects ambiguous matches, checks availability, offers quantity-aware substitutes (`suggest_alternatives(product_id, min_quantity)`), and flags low-stock products.
+   - Resolves Hinglish aliases (`doodh`, `maggi`, `cheeni`), detects ambiguous matches, checks availability, offers quantity-aware substitutes (`suggest_alternatives(product_id, quantity)`), and flags low-stock products.
 2. **`kirana-customer-memory`** ([mcp_servers/customer_memory_server.py](mcp_servers/customer_memory_server.py))
    - Resolves customer identity (`get_customer_profile`), retrieves purchase history (`get_purchase_history`), and recalls vague references (`recall_last_item` for *"pichli baar wala biscuit"*).
 3. **`kirana-billing`** ([mcp_servers/billing_server.py](mcp_servers/billing_server.py))
    - Calculates quotes from catalog prices in integer paise (`calculate_bill`, aggregating duplicates and rejecting invalid quantities).
-   - Owns the atomic confirmed checkout (`checkout_order` with stable `checkout_id` idempotency): rechecks stock & prices, persists bill, deducts inventory, and records purchase history in one SQLite transaction.
+   - Owns the atomic confirmed checkout (`checkout_quote` with stable `quote_id` idempotency): rechecks stock & prices, persists bill, deducts inventory, and records purchase history in one SQLite transaction.
 4. **`kirana-supplier`** ([mcp_servers/supplier_server.py](mcp_servers/supplier_server.py))
    - Prepares editable reorder drafts grouped by supplier (`draft_reorder_message`, `update_reorder_draft`, `list_reorder_drafts`) for review in the shopkeeper dashboard.
 
 ## Setup
 
 ```bash
-cd /Users/dhairya/Desktop/kirana-store-agent
+git clone https://github.com/stillzepta/kiranaG.git
+cd kiranaG
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
@@ -29,13 +30,15 @@ python3 -m venv .venv
 .venv/bin/python run_demo.py
 ```
 
+Open [the browser chatbot](http://127.0.0.1:8000). To rehearse with fresh data, run `KIRANA_DB_PATH="$(mktemp -d)/demo.db" .venv/bin/python run_demo.py`.
+
 ### 2. Live Demo Flow (as Rahul Sharma — `9876543210`)
 1. **Order:** `"Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha."`
    - Recalls **Britannia Good Day Butter Biscuit (75g)** from Rahul's history, sees it is out of stock, and offers quantity-aware substitutes (**Britannia Marie Gold**, **Sunfeast Mom's Magic**, **Parle-G Gold**).
 2. **Choose Substitute:** `"Mom's Magic"`
-   - Resolves the cart, shows the **₹76** itemized quote (`2× Maggi ₹28 + 1× Amul Taaza ₹28 + 1× Mom's Magic ₹20`), and waits for explicit confirmation.
+   - The agent proposes Mom’s Magic in the first quote. Typing a substitute name shows a new quote before confirmation. With Mom’s Magic, the cart shows the **₹76** itemized quote (`2× Maggi ₹28 + 1× Amul Taaza ₹28 + 1× Mom's Magic ₹20`), and waits for explicit confirmation.
 3. **Confirm:** `"Confirm"`
-   - Runs atomic `checkout_order` via Billing MCP, generates **BILL-1002**, deducts inventory (`Maggi` 18→16, `Amul Taaza` 4→3, `Mom's Magic` 14→13), records purchase history, flags low-stock alerts, and creates editable supplier reorder drafts in the **Supplier Drafts** tab.
+   - Runs atomic `checkout_quote` via Billing MCP, generates **BILL-1002**, deducts inventory (`Maggi` 8→6, `Amul Taaza` 4→3, `Mom's Magic` 14→13), records purchase history, flags low-stock alerts, and creates editable supplier reorder drafts in the **Supplier Drafts** tab.
 
 ### 3. Run the Terminal CLI
 ```bash

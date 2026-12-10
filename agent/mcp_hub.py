@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 from contextlib import AsyncExitStack
@@ -43,7 +42,7 @@ class MCPHub:
             params = StdioServerParameters(
                 command=python_exe,
                 args=[str(script_path)],
-                env={"KIRANA_DB_PATH": os.environ["KIRANA_DB_PATH"]} if "KIRANA_DB_PATH" in os.environ else None,
+                env={"KIRANA_DB_PATH": str(Path(get_db_path()).resolve())},
             )
             read_stream, write_stream = await self._stack.enter_async_context(
                 stdio_client(params)

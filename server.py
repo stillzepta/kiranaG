@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -133,6 +134,5 @@ async def send_draft(draft_id: str) -> dict:
 async def reset_demo() -> dict:
     async with demo_lock:
         init_db(reset=True)
-        agent.pending_orders.clear()
-        agent.pending_recall.clear()
+        agent.reset_state()
         return {"reset": True}
