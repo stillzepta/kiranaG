@@ -57,27 +57,53 @@ async def save_chat_message(
         pass
 
 
-async def fetch_chat_history(customer_phone: str, limit: int = 60) -> list[dict[str, Any]]:
+def _normalize_phone(customer_phone: str) -> str:
+    return "".join(ch for ch in customer_phone if ch.isdigit())[-10:] or customer_phone
+
+
+async def _supabase_get(table: str, params: dict[str, str]) -> list[dict[str, Any]]:
     if not is_enabled():
         return []
     url, _ = _config()
-    phone = "".join(ch for ch in customer_phone if ch.isdigit())[-10:] or customer_phone
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.get(
-                f"{url}/rest/v1/kirana_chat_messages",
+                f"{url}/rest/v1/{table}",
                 headers=_headers("return=representation"),
-                params={
-                    "customer_phone": f"eq.{phone}",
-                    "order": "created_at.asc",
-                    "limit": str(limit),
-                },
+                params=params,
             )
             if resp.status_code == 200:
-                return resp.json()
+                data = resp.json()
+                return data if isinstance(data, list) else []
     except Exception:
         pass
     return []
+
+
+async def fetch_chat_history(customer_phone: str, limit: int = 60) -> list[dict[str, Any]]:
+    phone = _normalize_phone(customer_phone)
+    return await _supabase_get(
+        "kirana_chat_messages",
+        {
+            "customer_phone": f"eq.{phone}",
+            "order": "created_at.asc",
+            "limit": str(limit),
+        },
+    )
+
+
+async def fetch_recent_chat(customer_phone: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Fetch the latest chat turns in chronological order for LLM context."""
+    phone = _normalize_phone(customer_phone)
+    rows = await _supabase_get(
+        "kirana_chat_messages",
+        {
+            "customer_phone": f"eq.{phone}",
+            "order": "created_at.desc",
+            "limit": str(limit),
+        },
+    )
+    return list(reversed(rows))
 
 
 async def upsert_customer(phone: str, name: str, udhaar_balance_paise: int = 0) -> None:
@@ -149,25 +175,21 @@ async def upsert_bill(bill: dict[str, Any], customer_phone: str) -> None:
 
 
 async def fetch_bills(limit: int = 20, *, customer_phone: str | None = None) -> list[dict[str, Any]]:
-    if not is_enabled():
-        return []
-    url, _ = _config()
     params = {"order": "created_at.desc", "limit": str(limit)}
     if customer_phone is not None:
-        phone = "".join(ch for ch in customer_phone if ch.isdigit())[-10:] or customer_phone
-        params["customer_phone"] = f"eq.{phone}"
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(
-                f"{url}/rest/v1/kirana_bills",
-                headers=_headers("return=representation"),
-                params=params,
-            )
-            if resp.status_code == 200:
-                return resp.json()
-    except Exception:
-        pass
-    return []
+        params["customer_phone"] = f"eq.{_normalize_phone(customer_phone)}"
+    return await _supabase_get("kirana_bills", params)
+
+
+async def fetch_customer_bills(customer_phone: str, limit: int = 5) -> list[dict[str, Any]]:
+    """Fetch recent bills for one customer from Supabase."""
+    return await fetch_bills(limit=limit, customer_phone=customer_phone)
+
+
+async def fetch_bill_by_id(bill_id: str) -> dict[str, Any] | None:
+    """Fetch a single bill by ID from Supabase."""
+    rows = await _supabase_get("kirana_bills", {"id": f"eq.{bill_id}", "limit": "1"})
+    return rows[0] if rows else None
 
 
 async def save_notification(notif: dict[str, Any]) -> None:

@@ -7,7 +7,6 @@ import base64
 import hmac
 import os
 import re
-import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -16,14 +15,15 @@ from urllib.parse import parse_qs
 from xml.sax.saxutils import escape as xml_escape
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from agent.kirana_agent import KiranaAgent
 from agent.mcp_hub import MCPHub
 from db import supabase_sync as sb, udhaar_payments
+from db.pdf_bill import render_bill_pdf
 from db.store_db import get_connection, init_db, row_to_dict
 from voice import voice_router
 from whatsapp import whatsapp_router
@@ -174,90 +174,6 @@ async def index() -> str:
     return page
 
 
-OWNER_SESSION_COOKIE = "kirana_owner_session"
-OWNER_SESSION_AGE = 8 * 60 * 60
-
-
-class OwnerLoginRequest(BaseModel):
-    password: str
-
-
-def _owner_password() -> str:
-    return os.environ.get("KIRANA_OWNER_PASSWORD", "").strip()
-
-
-def _owner_signature(password: str, payload: str) -> str:
-    return hmac.digest(password.encode(), f"kirana-owner:{payload}".encode(), "sha256").hex()
-
-
-def require_owner(request: Request) -> None:
-    password = _owner_password()
-    token = request.cookies.get(OWNER_SESSION_COOKIE, "")
-    payload, _, signature = token.rpartition(".")
-    expires, _, nonce = payload.partition(".")
-    if (
-        not password or len(nonce) != 24 or len(expires) > 12
-        or not expires.isascii() or not expires.isdigit() or int(expires) <= time.time()
-        or not hmac.compare_digest(signature.encode(), _owner_signature(password, payload).encode())
-    ):
-        raise HTTPException(401, "Sign in to view the owner dashboard.")
-
-
-def _set_owner_session(response: Response, request: Request, password: str) -> Response:
-    payload = f"{int(time.time()) + OWNER_SESSION_AGE}.{secrets.token_hex(12)}"
-    response.set_cookie(
-        OWNER_SESSION_COOKIE, f"{payload}.{_owner_signature(password, payload)}",
-        max_age=OWNER_SESSION_AGE, httponly=True, samesite="strict", path="/api",
-        secure=request.url.hostname not in {"127.0.0.1", "localhost", "::1"},
-    )
-    return response
-
-
-@app.post("/api/owner/login")
-async def owner_login(req: OwnerLoginRequest, request: Request) -> Response:
-    password = _owner_password()
-    if not password:
-        raise HTTPException(503, "Owner login has not been configured.")
-    if not hmac.compare_digest(req.password.encode(), password.encode()):
-        raise HTTPException(401, "Incorrect password.")
-    return _set_owner_session(
-        JSONResponse({"signed_in": True}, headers={"Cache-Control": "no-store"}), request, password
-    )
-
-
-@app.get("/api/owner/access")
-async def owner_access(request: Request) -> Response:
-    headers = {"Cache-Control": "no-store"}
-    dashboard = RedirectResponse("/owner", status_code=303, headers=headers)
-    password = _owner_password()
-    if not password:
-        return PlainTextResponse(
-            "Owner access is not configured. Set KIRANA_OWNER_PASSWORD on the backend.",
-            status_code=503, headers=headers,
-        )
-
-    scheme, _, encoded = request.headers.get("Authorization", "").partition(" ")
-    try:
-        credentials = base64.b64decode(encoded, validate=True) if scheme.lower() == "basic" else b""
-    except ValueError:
-        credentials = b""
-    username, _, supplied = credentials.partition(b":")
-    if username == b"owner" and hmac.compare_digest(supplied, password.encode()):
-        return _set_owner_session(dashboard, request, password)
-
-    return PlainTextResponse(
-        "Enter owner as the username and your shop password.",
-        status_code=401, headers={**headers, "WWW-Authenticate": 'Basic realm="KiranaDesk owner", charset="UTF-8"'},
-    )
-
-
-@app.post("/api/owner/logout")
-async def owner_logout() -> Response:
-    response = JSONResponse({"signed_in": False}, headers={"Cache-Control": "no-store"})
-    response.delete_cookie(OWNER_SESSION_COOKIE, path="/api")
-    return response
-
-
 @app.get("/owner", response_class=HTMLResponse)
 async def owner_dashboard() -> str:
     return OWNER_HTML.read_text(encoding="utf-8")
@@ -292,7 +208,7 @@ async def get_customer_state(response: Response, customer: str = "9876543210") -
     }
 
 
-@app.get("/api/owner/state", dependencies=[Depends(require_owner)])
+@app.get("/api/owner/state")
 async def get_state(response: Response, customer: str = "9876543210") -> dict:
     response.headers["Cache-Control"] = "no-store"
     await _ensure_ready()
@@ -386,17 +302,64 @@ async def get_cart(customer: str = "9876543210") -> dict:
     return {"cart": agent._quote_info(cart) if cart else None}
 
 
-@app.get("/api/invoices", dependencies=[Depends(require_owner)])
+@app.get("/api/invoices")
 async def invoices(limit: int = 20) -> dict:
     return await hub.call_tool("list_recent_bills", {"limit": max(1, min(limit, 100))})
 
 
-@app.get("/api/invoices/{invoice_id}", dependencies=[Depends(require_owner)])
+@app.get("/api/invoices/{invoice_id}")
 async def invoice(invoice_id: str) -> dict:
     return await hub.call_tool("get_bill", {"bill_id": invoice_id})
 
 
-@app.post("/api/inventory/restock", dependencies=[Depends(require_owner)])
+@app.get("/api/bills/{bill_id}/pdf")
+async def download_bill_pdf(bill_id: str, customer: str = Query(...)) -> Response:
+    await _ensure_ready()
+    clean_id = bill_id.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{2,40}", clean_id):
+        raise HTTPException(400, "Invalid bill ID")
+
+    prof = await hub.call_tool("get_customer_profile", {"identifier": customer})
+    cust = prof.get("customer") if prof.get("found") else None
+    norm_phone = sb._normalize_phone(customer)
+
+    bill_res = await hub.call_tool("get_bill", {"bill_id": clean_id})
+    bill = bill_res.get("bill") if bill_res.get("found") else None
+    if not bill:
+        bill = await sb.fetch_bill_by_id(clean_id)
+    if not bill:
+        raise HTTPException(404, "Bill not found")
+
+    bill_cust_id = bill.get("customer_id")
+    bill_phone = sb._normalize_phone(bill.get("customer_phone") or "") if bill.get("customer_phone") else ""
+    owns_by_id = bool(cust and bill_cust_id and bill_cust_id == cust.get("id"))
+    owns_by_phone = bool(bill_phone and bill_phone == norm_phone)
+    if not (owns_by_id or owns_by_phone):
+        if bill_cust_id and not bill_phone:
+            owner_prof = await hub.call_tool("get_customer_profile", {"identifier": bill_cust_id})
+            owner_cust = owner_prof.get("customer") if owner_prof.get("found") else None
+            if owner_cust and sb._normalize_phone(owner_cust.get("phone", "")) == norm_phone:
+                owns_by_phone = True
+                cust = cust or owner_cust
+        if not (owns_by_id or owns_by_phone):
+            raise HTTPException(403, "You do not have access to this bill")
+
+    if cust:
+        bill.setdefault("customer_name", cust.get("name"))
+        bill.setdefault("customer_phone", cust.get("phone"))
+
+    pdf_bytes = render_bill_pdf(bill)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{clean_id}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.post("/api/inventory/restock")
 async def restock_item(req: RestockRequest) -> dict:
     await _ensure_ready()
     trace: list[dict] = []
@@ -411,7 +374,7 @@ async def restock_item(req: RestockRequest) -> dict:
     return res
 
 
-@app.post("/api/drafts/generate", dependencies=[Depends(require_owner)])
+@app.post("/api/drafts/generate")
 async def generate_low_stock_drafts() -> dict:
     await _ensure_ready()
     trace: list[dict] = []
@@ -426,7 +389,7 @@ async def generate_low_stock_drafts() -> dict:
     return res
 
 
-@app.post("/api/drafts/{draft_id}/edit", dependencies=[Depends(require_owner)])
+@app.post("/api/drafts/{draft_id}/edit")
 async def edit_draft(draft_id: str, req: DraftUpdateRequest) -> dict:
     await _ensure_ready()
     trace: list[dict] = []
@@ -441,7 +404,7 @@ async def edit_draft(draft_id: str, req: DraftUpdateRequest) -> dict:
     return res
 
 
-@app.post("/api/drafts/{draft_id}/send", dependencies=[Depends(require_owner)])
+@app.post("/api/drafts/{draft_id}/send")
 async def send_draft(draft_id: str) -> dict:
     async with demo_lock:
         return await hub.call_tool("mark_draft_sent", {"draft_id": draft_id})
@@ -460,7 +423,7 @@ class UdhaarReviewRequest(BaseModel):
 
 def _udhaar_upi_id() -> str:
     value = os.getenv("KIRANA_UPI_ID", "").strip()
-    return value if re.fullmatch(r"[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,64}", value) else ""
+    return value if os.getenv("KIRANA_OWNER_PAYMENT_TOKEN", "").strip() and re.fullmatch(r"[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,64}", value) else ""
 
 
 @app.get("/api/payments/udhaar/balance")
@@ -494,8 +457,13 @@ async def submit_udhaar_payment(req: UdhaarPaymentRequest) -> dict:
     return payment
 
 
-@app.post("/api/payments/udhaar/{payment_id}/review", dependencies=[Depends(require_owner)])
-async def review_udhaar_payment(payment_id: str, req: UdhaarReviewRequest) -> dict:
+@app.post("/api/payments/udhaar/{payment_id}/review")
+async def review_udhaar_payment(
+    payment_id: str, req: UdhaarReviewRequest, x_owner_payment_token: str = Header(default=""),
+) -> dict:
+    token = os.getenv("KIRANA_OWNER_PAYMENT_TOKEN", "").strip()
+    if not token or not hmac.compare_digest(token.encode(), x_owner_payment_token.encode()):
+        raise HTTPException(403, "Incorrect owner payment code.")
     await _ensure_ready()
     result = udhaar_payments.review_payment(payment_id, req.reference.strip().upper(), req.approve)
     notification = result.pop("notification", None)
@@ -624,7 +592,7 @@ async def pay_via_udhaar(req: PaymentOrderRequest) -> dict:
     return res
 
 
-@app.post("/api/notifications/clear", dependencies=[Depends(require_owner)])
+@app.post("/api/notifications/clear")
 async def clear_notifications() -> dict:
     conn = get_connection()
     conn.execute("DELETE FROM owner_notifications")
@@ -634,7 +602,7 @@ async def clear_notifications() -> dict:
     return {"cleared": True}
 
 
-@app.post("/api/reset", dependencies=[Depends(require_owner)])
+@app.post("/api/reset")
 async def reset_demo() -> dict:
     async with demo_lock:
         init_db(reset=True)
