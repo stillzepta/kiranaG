@@ -608,38 +608,26 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const wrap = document.createElement('div');
       wrap.className = 'option-cards';
       wrap.innerHTML = `
-        <button type="button" class="btn-rzp">🚚 Deliver Now (Pay Online)</button>
-        <button type="button" class="btn-add-cart" style="padding:9px 14px;">🛍️ Take Away (Pack Order)</button>
-        <button type="button" class="btn-udhaar">📒 Add to Shop Udhaar</button>
+        <button type="button" class="btn-add-cart" style="padding:9px 14px;">Take Away</button>
+        <button type="button" class="btn-rzp">Deliver Now</button>
       `;
-      const [deliverBtn, takeawayBtn, udhaarBtn] = wrap.querySelectorAll('button');
-      deliverBtn.onclick = () => showQrPayment(bill, wrap, 'delivery');
-      takeawayBtn.onclick = () => chooseTakeAway(bill, wrap);
-      udhaarBtn.onclick = () => payWithUdhaar(bill.bill_id, wrap);
+      const [takeaway, delivery] = wrap.querySelectorAll('button');
+      takeaway.onclick = () => showPayment('takeaway');
+      delivery.onclick = () => showPayment('delivery');
+
+      function showPayment(fulfillment) {
+        wrap.innerHTML = `
+          <button type="button" class="btn-rzp">Pay online</button>
+          <button type="button" class="btn-udhaar">Add to Udhaar</button>
+        `;
+        const [online, udhaar] = wrap.querySelectorAll('button');
+        online.onclick = () => showQrPayment(bill, wrap, fulfillment);
+        udhaar.onclick = () => payWithUdhaar(bill.bill_id, wrap, fulfillment);
+        online.focus();
+      }
+
       box.appendChild(wrap);
       box.scrollTop = box.scrollHeight;
-    }
-
-    async function chooseTakeAway(bill, wrap) {
-      try {
-        const res = await fetch('/api/orders/takeaway', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ bill_id: bill.bill_id, fulfillment: 'takeaway' })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success) {
-            if (wrap) wrap.remove();
-            addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain (Pay at shop ya Udhaar).`, 'bot');
-            await refreshCustomer();
-            return;
-          }
-        }
-      } catch (_) {}
-      if (wrap) wrap.remove();
-      addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain.`, 'bot');
-      await refreshCustomer();
     }
 
     function showQrPayment(bill, wrap, fulfillment = 'delivery') {
@@ -676,11 +664,11 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       }
     }
 
-    async function payWithUdhaar(billId, wrap) {
+    async function payWithUdhaar(billId, wrap, fulfillment) {
       const res = await fetch('/api/payments/udhaar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bill_id: billId })
+        body: JSON.stringify({ bill_id: billId, fulfillment })
       });
       const data = await res.json();
       if (data.success) {
