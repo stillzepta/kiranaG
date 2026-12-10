@@ -1,0 +1,198 @@
+"""MCP Server 1: Inventory Management for Kirana Store."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from mcp.server.mcpserver import MCPServer
+from db.store_db import get_connection, init_db, row_to_dict
+
+mcp = MCPServer("kirana-inventory")
+
+
+@mcp.tool()
+def search_product(query: str) -> dict:
+    """Search products by English or Hinglish name, brand, category, or alias (e.g. 'doodh', 'maggi', 'biscuit')."""
+    init_db()
+    q = query.strip().lower()
+    conn = get_connection()
+    rows = conn.execute("SELECT * FROM products").fetchall()
+    conn.close()
+
+    matches = []
+    for row in rows:
+        p = row_to_dict(row)
+        aliases = [a.lower() for a in (p.get("aliases") or [])]
+        name_l = p["name"].lower()
+        brand_l = p["brand"].lower()
+        cat_l = p["category"].lower()
+
+        score = 0
+        if q == name_l or q in aliases:
+            score = 100
+        elif any(q in a or a in q for a in aliases):
+            score = 80
+        elif q in name_l or q in brand_l or q in cat_l:
+            score = 60
+        else:
+            # token overlap
+            q_tokens = set(q.split())
+            text_tokens = set((name_l + " " + " ".join(aliases) + " " + cat_l).split())
+            overlap = q_tokens & text_tokens
+            if overlap:
+                score = 40 + len(overlap) * 10
+
+        if score > 0:
+            p["match_score"] = score
+            p["in_stock"] = p["stock"] > 0
+            p["is_low_stock"] = p["stock"] <= p["low_stock_threshold"]
+            matches.append(p)
+
+    matches.sort(key=lambda x: (x["match_score"], x["stock"] > 0), reverse=True)
+    return {"query": query, "count": len(matches), "matches": matches[:5]}
+
+
+@mcp.tool()
+def check_availability(product_id: str, quantity: int = 1) -> dict:
+    """Check if a product is available in the requested quantity."""
+    init_db()
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    conn.close()
+    if not row:
+        return {"found": False, "error": f"Product '{product_id}' not found"}
+
+    p = row_to_dict(row)
+    stock = p["stock"]
+    available = stock >= quantity
+    return {
+        "found": True,
+        "product_id": p["id"],
+        "name": p["name"],
+        "unit": p["unit"],
+        "price": p["price"],
+        "requested_qty": quantity,
+        "current_stock": stock,
+        "available": available,
+        "out_of_stock": stock == 0,
+        "partial_available": 0 < stock < quantity,
+        "is_low_stock": stock <= p["low_stock_threshold"],
+        "low_stock_threshold": p["low_stock_threshold"],
+    }
+
+
+@mcp.tool()
+def update_inventory(product_id: str, delta: int) -> dict:
+    """Update product stock by delta (negative for sales, positive for restocking)."""
+    init_db()
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    if not row:
+        conn.close()
+        return {"success": False, "error": f"Product '{product_id}' not found"}
+
+    p = row_to_dict(row)
+    old_stock = p["stock"]
+    new_stock = old_stock + delta
+    if new_stock < 0:
+        conn.close()
+        return {
+            "success": False,
+            "error": f"Insufficient stock for {p['name']}. Available: {old_stock}, requested deduction: {abs(delta)}",
+            "current_stock": old_stock,
+        }
+
+    conn.execute("UPDATE products SET stock = ? WHERE id = ?", (new_stock, product_id))
+    conn.commit()
+    conn.close()
+
+    is_low = new_stock <= p["low_stock_threshold"]
+    return {
+        "success": True,
+        "product_id": product_id,
+        "name": p["name"],
+        "old_stock": old_stock,
+        "new_stock": new_stock,
+        "low_stock_threshold": p["low_stock_threshold"],
+        "is_low_stock": is_low,
+        "out_of_stock": new_stock == 0,
+    }
+
+
+@mcp.tool()
+def get_low_stock_products() -> dict:
+    """Return all products at or below their low-stock threshold (including out-of-stock)."""
+    init_db()
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM products WHERE stock <= low_stock_threshold ORDER BY stock ASC"
+    ).fetchall()
+    conn.close()
+    items = [row_to_dict(r) for r in rows]
+    return {"count": len(items), "low_stock_products": items}
+
+
+@mcp.tool()
+def suggest_alternatives(product_id: str) -> dict:
+    """Suggest in-stock substitute products when a requested item is unavailable."""
+    init_db()
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    if not row:
+        conn.close()
+        return {"found": False, "alternatives": []}
+
+    target = row_to_dict(row)
+    sub_ids = target.get("substitute_ids") or []
+    alternatives = []
+
+    if sub_ids:
+        placeholders = ",".join("?" for _ in sub_ids)
+        sub_rows = conn.execute(
+            f"SELECT * FROM products WHERE id IN ({placeholders}) AND stock > 0",
+            sub_ids,
+        ).fetchall()
+        alternatives = [row_to_dict(r) for r in sub_rows]
+
+    if not alternatives:
+        cat_rows = conn.execute(
+            "SELECT * FROM products WHERE category = ? AND id != ? AND stock > 0 ORDER BY ABS(price - ?) ASC",
+            (target["category"], product_id, target["price"]),
+        ).fetchall()
+        alternatives = [row_to_dict(r) for r in cat_rows]
+
+    conn.close()
+    return {
+        "found": True,
+        "unavailable_product": {"id": target["id"], "name": target["name"], "price": target["price"]},
+        "alternatives": [
+            {
+                "id": a["id"],
+                "name": a["name"],
+                "brand": a["brand"],
+                "price": a["price"],
+                "unit": a["unit"],
+                "stock": a["stock"],
+            }
+            for a in alternatives
+        ],
+    }
+
+
+@mcp.tool()
+def list_inventory() -> dict:
+    """List all products currently in the store inventory."""
+    init_db()
+    conn = get_connection()
+    rows = conn.execute("SELECT * FROM products ORDER BY category, name").fetchall()
+    conn.close()
+    return {"products": [row_to_dict(r) for r in rows]}
+
+
+if __name__ == "__main__":
+    mcp.run()

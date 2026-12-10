@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+kirana_store.db
+.DS_Store
+.env

@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "kirana-inventory": {
+      "command": "/Users/dhairya/Desktop/kirana-store-agent/.venv/bin/python",
+      "args": ["/Users/dhairya/Desktop/kirana-store-agent/mcp_servers/inventory_server.py"]
+    },
+    "kirana-billing": {
+      "command": "/Users/dhairya/Desktop/kirana-store-agent/.venv/bin/python",
+      "args": ["/Users/dhairya/Desktop/kirana-store-agent/mcp_servers/billing_server.py"]
+    },
+    "kirana-customer-memory": {
+      "command": "/Users/dhairya/Desktop/kirana-store-agent/.venv/bin/python",
+      "args": ["/Users/dhairya/Desktop/kirana-store-agent/mcp_servers/customer_memory_server.py"]
+    },
+    "kirana-supplier": {
+      "command": "/Users/dhairya/Desktop/kirana-store-agent/.venv/bin/python",
+      "args": ["/Users/dhairya/Desktop/kirana-store-agent/mcp_servers/supplier_server.py"]
+    }
+  }
+}
