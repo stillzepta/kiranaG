@@ -729,14 +729,25 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       renderCart();
 
       const inStock = (state.inventory || []).filter(p => p.stock > 0).slice(0, 6);
-      document.getElementById('catalogBox').innerHTML = inStock.map(p => `
-        <div class="item-row">
-          <div>
-            <div style="font-weight:500;">${p.name}</div>
-            <div style="font-size:11px;color:var(--muted);">₹${p.price} • ${p.stock} left</div>
-          </div>
-          <button class="btn-mini-add" onclick="sendText('1 ' + ${JSON.stringify(p.name)})">+ Add</button>
-        </div>`).join('') || 'No items available.';
+      const catBox = document.getElementById('catalogBox');
+      catBox.innerHTML = '';
+      if (!inStock.length) {
+        catBox.textContent = 'No items available.';
+      } else {
+        inStock.forEach(p => {
+          const row = document.createElement('div');
+          row.className = 'item-row';
+          row.innerHTML = `
+            <div>
+              <div style="font-weight:500;">${p.name}</div>
+              <div style="font-size:11px;color:var(--muted);">₹${p.price} • ${p.stock} left</div>
+            </div>
+            <button type="button" class="btn-mini-add">+ Add</button>
+          `;
+          row.querySelector('button').onclick = () => sendText('1 ' + p.name);
+          catBox.appendChild(row);
+        });
+      }
 
       const custId = cust?.id;
       const bills = (state.bills || []).filter(b => b.customer_id === custId || b.customer_phone === activePhone);
