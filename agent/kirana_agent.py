@@ -1,12 +1,13 @@
 """Conversational Kirana agent with persistent carts and MCP-authoritative checkout."""
 from __future__ import annotations
-import json, re, uuid
+import asyncio, json, re, uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 from agent.deepseek_client import DeepSeekClient
 from agent.hinglish_nlu import ParsedItem, parse_message
 from agent.mcp_hub import MCPHub
+from db import supabase_sync as sb
 from db.store_db import get_connection, init_db
 
 def _now(): return datetime.now()
@@ -90,17 +91,18 @@ class KiranaAgent:
             cart.quote_items=[i for i in cart.quote_items if not ("biscuit" in lower and "biscuit" in i["name"].lower())]
             return await self._quote(customer,cart,trace,"Item hata diya.")
         if lower in ("cart","cart dikhao","show cart","bill phir se batao") and cart: return await self._quote(customer,cart,trace)
-        if lower in ("hello","hi","namaste","hey"):
-            return {"reply": f"Namaste {nick}! 🙏 Bataiye aaj kya pack karna hai?", "customer": customer, "mcp_trace": trace}
-        if "suggest" in lower or "recommend" in lower:
-            suggestions=(await self.hub.call_tool("get_customer_suggestions",{"customer_id":cid},trace=trace)).get("suggestions",[])
-            return {
-                "reply": "Aapke liye yeh in-stock suggestions hain:" if suggestions else "Abhi koi suggestion nahi hai.",
-                "suggestions": suggestions,
-                "pending_substitute": [{"requested_name": "Suggestions", "alternatives": suggestions[:3]}] if suggestions else [],
-                "customer": customer,
-                "mcp_trace": trace,
-            }
+        if not self.deepseek.enabled:
+            if lower in ("hello","hi","namaste","hey"):
+                return {"reply": f"Namaste {nick}! 🙏 Bataiye aaj kya pack karna hai?", "customer": customer, "mcp_trace": trace}
+            if "suggest" in lower or "recommend" in lower:
+                suggestions=(await self.hub.call_tool("get_customer_suggestions",{"customer_id":cid},trace=trace)).get("suggestions",[])
+                return {
+                    "reply": "Aapke liye yeh in-stock suggestions hain:" if suggestions else "Abhi koi suggestion nahi hai.",
+                    "suggestions": suggestions,
+                    "pending_substitute": [{"requested_name": "Suggestions", "alternatives": suggestions[:3]}] if suggestions else [],
+                    "customer": customer,
+                    "mcp_trace": trace,
+                }
         if cid in self.pending_recipes and re.fullmatch(
             r"(?:add all(?: ingredients)?|order all|sab (?:add|de do|dedo|daal do|dal do)(?: kar do| kardo)?|haan sab(?: de do)?)[.!]?",
             lower,
@@ -112,16 +114,46 @@ class KiranaAgent:
         recipe_intro = ""
         if self.deepseek.enabled:
             inv_names = [p["name"] for p in (await self.hub.call_tool("list_inventory", {}, trace=trace)).get("products", [])]
-            ai = await self.deepseek.parse_order(message, catalog_names=inv_names)
+            memory_ctx = await self._build_customer_memory(customer, trace)
+            ai = await self.deepseek.parse_order(message, catalog_names=inv_names, customer_memory=memory_ctx)
             if ai:
                 ai_intent = ai.get("intent", "")
                 if ai_intent == "chitchat" and ai.get("reply"):
                     return {"reply": ai["reply"], "customer": customer, "mcp_trace": trace}
                 if ai_intent == "cancel":
-                    self._clear_cart(cid)
+                    self._clear_cart(cid); self.pending_recipes.pop(cid, None)
                     return {"reply": "Order cancel kar diya. Kya order karna hai?", "customer": customer, "cart_cancelled": True, "mcp_trace": trace}
                 if ai_intent == "confirm" and cart:
                     return await self._checkout(customer, nick, cart, trace)
+                if ai_intent in ("recommend", "suggestions"):
+                    rec_items = [
+                        ParsedItem(
+                            raw=i.get("raw", i.get("query", "")),
+                            query=i.get("query", ""),
+                            quantity=max(1, int(i.get("quantity", 1))),
+                        )
+                        for i in ai.get("items", [])
+                        if i.get("query") or i.get("raw")
+                    ]
+                    return await self._handle_recommendation(
+                        customer, nick, rec_items, trace, reply=(ai.get("reply") or "").strip(), memory_ctx=memory_ctx
+                    )
+                if ai_intent == "repeat_order":
+                    rep_items = [
+                        ParsedItem(
+                            raw=i.get("raw", i.get("query", "")),
+                            query=i.get("query", ""),
+                            quantity=max(1, int(i.get("quantity", 1))),
+                            is_memory_ref=bool(i.get("is_memory_ref")),
+                        )
+                        for i in ai.get("items", [])
+                        if i.get("query") or i.get("raw")
+                    ]
+                    if rep_items:
+                        return await self._process_order(customer, rep_items, trace, existing_cart=cart)
+                    return await self._handle_recommendation(
+                        customer, nick, [], trace, reply=(ai.get("reply") or "").strip(), memory_ctx=memory_ctx
+                    )
                 if ai_intent == "recipe" and ai.get("items"):
                     parsed.items = [
                         ParsedItem(
@@ -147,6 +179,10 @@ class KiranaAgent:
                         for i in ai["items"]
                     ]
                     parsed.intent = ai_intent
+            if lower in ("hello","hi","namaste","hey") and not ai:
+                return {"reply": f"Namaste {nick}! 🙏 Bataiye aaj kya pack karna hai?", "customer": customer, "mcp_trace": trace}
+            if ("suggest" in lower or "recommend" in lower) and not ai:
+                return await self._handle_recommendation(customer, nick, [], trace, memory_ctx=memory_ctx)
         if parsed.intent == "recipe":
             return await self._handle_recipe(customer, nick, recipe_dish or "your dish", parsed.items, trace, intro=recipe_intro)
         if parsed.intent == "availability_check":
@@ -175,6 +211,144 @@ class KiranaAgent:
         if any(w in q for w in ("veggie", "vegetable", "sabzi", "onion", "pyaz", "cabbage", "carrot", "tomato", "capsicum")):
             cats.add("vegetables")
         return cats
+
+    async def _build_customer_memory(
+        self, customer: dict[str, Any], trace: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        cid = customer["id"]
+        phone = customer.get("phone") or cid
+        bills_res, sugg_res, sb_bills, sb_chat = await asyncio.gather(
+            self.hub.call_tool("list_recent_bills", {"customer_id": cid, "limit": 5}, trace=trace),
+            self.hub.call_tool("get_customer_suggestions", {"customer_id": cid, "limit": 5}, trace=trace),
+            sb.fetch_customer_bills(phone, limit=5),
+            sb.fetch_recent_chat(phone, limit=6),
+        )
+
+        bills_by_id: dict[str, dict[str, Any]] = {}
+        for b in sb_bills:
+            if b.get("id"):
+                bills_by_id[b["id"]] = b
+        for b in bills_res.get("bills", []):
+            if b.get("id"):
+                bills_by_id[b["id"]] = b
+
+        merged_bills = sorted(
+            bills_by_id.values(),
+            key=lambda b: str(b.get("created_at") or ""),
+            reverse=True,
+        )[:5]
+
+        past_orders = []
+        freq_counts: dict[str, dict[str, Any]] = {}
+        for b in merged_bills:
+            items = [
+                {
+                    "name": it.get("name"),
+                    "qty": int(it.get("qty") or it.get("quantity") or 1),
+                }
+                for it in (b.get("items_json") or b.get("items") or [])
+                if it.get("name")
+            ]
+            past_orders.append(
+                {
+                    "bill_id": b.get("id"),
+                    "date": str(b.get("created_at") or "")[:10],
+                    "total": b.get("total"),
+                    "status": b.get("status"),
+                    "items": items,
+                }
+            )
+            for it in items:
+                entry = freq_counts.setdefault(it["name"], {"name": it["name"], "orders": 0, "total_qty": 0})
+                entry["orders"] += 1
+                entry["total_qty"] += it["qty"]
+
+        frequent_items = [
+            {
+                "name": item["name"],
+                "order_count": item["order_count"],
+                "total_quantity": item["total_quantity"],
+                "in_stock": item["stock"] > 0,
+            }
+            for item in sugg_res.get("behavior", [])[:5]
+        ]
+        if not frequent_items and freq_counts:
+            frequent_items = sorted(
+                freq_counts.values(),
+                key=lambda x: (x["orders"], x["total_qty"]),
+                reverse=True,
+            )[:5]
+
+        recent_chat = [
+            {"role": m.get("role", ""), "message": str(m.get("message") or "")[:160]}
+            for m in sb_chat
+            if m.get("message")
+        ]
+
+        return {
+            "customer_name": customer.get("name", phone),
+            "nickname": customer.get("nickname"),
+            "preferences": customer.get("preferences") or {},
+            "past_orders": past_orders,
+            "frequent_items": frequent_items,
+            "recent_chat": recent_chat,
+        }
+
+    async def _handle_recommendation(
+        self,
+        customer: dict[str, Any],
+        nick: str,
+        items: list[ParsedItem],
+        trace: list[dict[str, Any]],
+        reply: str = "",
+        memory_ctx: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        cid = customer["id"]
+        rec_products: list[dict[str, Any]] = []
+        seen_pids: set[str] = set()
+
+        for item in items:
+            q = (item.query or item.raw).strip()
+            if not q:
+                continue
+            search = await self.hub.call_tool("search_product", {"query": q}, trace=trace)
+            stocked = [m for m in search.get("matches", []) if m["stock"] > 0]
+            if not stocked:
+                continue
+            chosen = stocked[0]
+            if chosen["id"] not in seen_pids:
+                seen_pids.add(chosen["id"])
+                rec_products.append(chosen)
+
+        if not rec_products:
+            sugg = await self.hub.call_tool("get_customer_suggestions", {"customer_id": cid, "limit": 3}, trace=trace)
+            for p in sugg.get("suggestions", []):
+                pid = p.get("product_id") or p.get("id")
+                if pid and pid not in seen_pids:
+                    seen_pids.add(pid)
+                    rec_products.append({**p, "id": pid})
+
+        if not reply:
+            past = (memory_ctx or {}).get("past_orders") or []
+            if past and past[0].get("items"):
+                last_names = ", ".join(f"{it['qty']}× {it['name']}" for it in past[0]["items"][:3])
+                reply = f"Namaste {nick}! Pichli baar aapne {last_names} liya tha. Next order ke liye yeh options stock mein ready hain:"
+            elif rec_products:
+                reply = "Aapke liye yeh in-stock suggestions hain:"
+            else:
+                reply = "Abhi koi suggestion nahi hai."
+
+        return {
+            "reply": reply,
+            "suggestions": rec_products,
+            "pending_substitute": [
+                {"requested_name": "Suggestions", "alternatives": rec_products[:3]}
+            ]
+            if rec_products
+            else [],
+            "customer": customer,
+            "mcp_trace": trace,
+        }
 
     async def _handle_recipe(
         self,

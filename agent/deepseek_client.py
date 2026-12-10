@@ -14,10 +14,11 @@ SKILL_PATH = Path(__file__).resolve().parent / "SKILL.md"
 _FALLBACK_SYSTEM_PROMPT = (
     "You are Kirana Uncle, an Indian kirana store assistant (Hinglish & English). "
     "Return ONLY valid JSON: "
-    '{"intent":"order|availability_check|recipe|confirm|cancel|cart|suggestions|chitchat|unknown",'
+    '{"intent":"order|availability_check|recipe|recommend|repeat_order|confirm|cancel|cart|suggestions|chitchat|unknown",'
     '"dish":str,"items":[{"raw":str,"query":str,"quantity":int,"is_memory_ref":bool}],"reply":str}. '
+    "Use [CUSTOMER MEMORY] to remember past_orders and recommend next orders (intent='recommend') or repeat them (intent='repeat_order'). "
     "For dish/recipe requests ('make momo', 'biryani banana hai'), use intent='recipe', set dish, and list ingredients in items. "
-    "Preserve exact store product names when given; normalize typos/Devanagari; never invent prices or stock."
+    "Preserve exact store product names when given; normalize typos/Devanagari; never invent prices, stock, or fake past orders."
 )
 
 
@@ -103,13 +104,23 @@ class DeepSeekClient:
             "Content-Type": "application/json",
         }
 
-    async def parse_order(self, text: str, catalog_names: list[str] | None = None) -> dict[str, Any] | None:
+    async def parse_order(
+        self,
+        text: str,
+        catalog_names: list[str] | None = None,
+        customer_memory: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
         if not self.enabled:
             return None
         catalog_hint = ", ".join(catalog_names) if catalog_names else ""
-        system_content = self.system_prompt + (
-            f"\n\nStore catalog: {catalog_hint}" if catalog_hint else ""
-        )
+        sections = [self.system_prompt]
+        if customer_memory:
+            sections.append(
+                "[CUSTOMER MEMORY]\n" + json.dumps(customer_memory, ensure_ascii=False)
+            )
+        if catalog_hint:
+            sections.append(f"Store catalog: {catalog_hint}")
+        system_content = "\n\n".join(sections)
         payload: dict[str, Any] = {
             "model": self.model,
             "temperature": 0,
