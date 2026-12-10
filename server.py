@@ -258,70 +258,15 @@ class PaymentOrderRequest(BaseModel):
     bill_id: str
 
 
-class RazorpayVerifyRequest(BaseModel):
-    bill_id: str
-    razorpay_order_id: str
-    razorpay_payment_id: str
-    method: str = "UPI"
-
-
-@app.post("/api/payments/razorpay/create-order")
-async def create_razorpay_order(req: PaymentOrderRequest) -> dict:
-    await _ensure_ready()
-    bill_res = await hub.call_tool("get_bill", {"bill_id": req.bill_id})
-    if not bill_res.get("found"):
-        return {"success": False, "error": f"Bill {req.bill_id} not found"}
-    bill = bill_res["bill"]
-    amount_paise = int(bill.get("total_paise") or round(float(bill.get("total", 0)) * 100))
-
-    key_id = os.environ.get("RAZORPAY_KEY_ID", "").strip()
-    key_secret = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
-    if key_id and key_secret:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                "https://api.razorpay.com/v1/orders",
-                auth=(key_id, key_secret),
-                json={
-                    "amount": amount_paise,
-                    "currency": "INR",
-                    "receipt": req.bill_id,
-                    "payment_capture": 1,
-                },
-            )
-            if resp.status_code in (200, 201):
-                rzp = resp.json()
-                return {
-                    "success": True,
-                    "mode": "razorpay_test_api",
-                    "key_id": key_id,
-                    "order_id": rzp["id"],
-                    "amount_paise": rzp["amount"],
-                    "amount": round(rzp["amount"] / 100.0, 2),
-                    "currency": rzp["currency"],
-                    "bill_id": req.bill_id,
-                }
-
-    return {
-        "success": True,
-        "mode": "razorpay_test_simulator",
-        "key_id": "rzp_test_kirana_demo",
-        "order_id": f"order_test_{req.bill_id}_{uuid.uuid4().hex[:6]}",
-        "amount_paise": amount_paise,
-        "amount": round(amount_paise / 100.0, 2),
-        "currency": "INR",
-        "bill_id": req.bill_id,
-    }
-
-
-@app.post("/api/payments/razorpay/verify")
-async def verify_razorpay_payment(req: RazorpayVerifyRequest) -> dict:
+@app.post("/api/payments/upi")
+async def pay_via_upi_qr(req: PaymentOrderRequest) -> dict:
     await _ensure_ready()
     trace: list[dict] = []
     res = await hub.call_tool(
         "set_bill_payment",
         {
             "bill_id": req.bill_id,
-            "payment_mode": f"Razorpay Test ({req.method})",
+            "payment_mode": "UPI QR (Paid)",
             "status": "paid",
             "add_to_udhaar": False,
         },
@@ -334,10 +279,10 @@ async def verify_razorpay_payment(req: RazorpayVerifyRequest) -> dict:
         _push_notification(
             kind="payment_received",
             title=f"PAYMENT RECEIVED • {req.bill_id}",
-            message=f"₹{res.get('total')} paid via Razorpay Test ({req.method}) • {req.razorpay_payment_id}",
+            message=f"₹{res.get('total')} paid via UPI QR",
             bill_id=req.bill_id,
             amount=res.get("total"),
-            payment_status="Paid (Razorpay)",
+            payment_status="Paid (UPI QR)",
         )
     return res
 
