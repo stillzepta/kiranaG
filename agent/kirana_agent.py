@@ -10,6 +10,20 @@ from agent.mcp_hub import MCPHub
 from db import supabase_sync as sb
 from db.store_db import get_connection, init_db
 
+DOSA_METHOD_HI = (
+    "डोसा बनाने की विधि\n"
+    "1. 2 कप चावल और ½ कप उड़द दाल को धोकर अलग-अलग 4–6 घंटे भिगोएँ।\n"
+    "2. थोड़ा पानी डालकर दोनों को अलग पीसें। घोल मिलाकर ढक दें और गरम जगह में 8–12 घंटे खमीर उठने दें।\n"
+    "3. नमक मिलाएँ। गरम तवे पर घोल की पतली परत फैलाएँ, किनारों पर थोड़ा तेल डालें और सुनहरा होने तक पकाएँ।"
+)
+DOSA_METHOD_EN = (
+    "How to make dosa\n"
+    "1. Rinse and soak 2 cups of rice and ½ cup of urad dal separately for 4–6 hours.\n"
+    "2. Grind each with a little water, mix the batters, cover, and ferment in a warm place for 8–12 hours.\n"
+    "3. Stir in salt. Spread a thin layer on a heated tawa, drizzle oil around the edges, and cook until golden."
+)
+
+
 def _now(): return datetime.now()
 def _fmt(paise: int) -> str: return f"₹{int(paise)/100:.2f}".rstrip("0").rstrip(".")
 
@@ -137,6 +151,9 @@ class KiranaAgent:
         is_recipe_request = parsed.intent in ("recipe", "recipe_unknown")
         recipe_dish = parsed.dish
         recipe_intro = ""
+        if parsed.intent == "recipe" and recipe_dish == "Dosa":
+            method = DOSA_METHOD_HI if re.search(r"[\u0900-\u097f]", message) else DOSA_METHOD_EN
+            return await self._handle_recipe(customer, nick, recipe_dish, parsed.items, trace, intro=method)
         if self.deepseek.enabled:
             inv_names = [p["name"] for p in (await self.hub.call_tool("list_inventory", {}, trace=trace)).get("products", [])]
             memory_ctx = await self._build_customer_memory(customer, trace)
