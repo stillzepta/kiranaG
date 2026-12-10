@@ -106,6 +106,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
       padding: 12px 20px;
       background: var(--panel);
       border-bottom: 1px solid var(--border);
@@ -118,7 +120,31 @@
     }
     .brand h1 { font-size: 16px; font-weight: 700; }
     .brand p { font-size: 12px; color: var(--muted); }
-    .nav-actions { display: flex; align-items: center; gap: 10px; }
+    .nav-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .call-owner, .btn-voice {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 44px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      background: var(--panel-2);
+      font: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+    }
+    .btn-voice[aria-pressed="true"] { border-color: var(--wa-teal); color: var(--wa-teal); }
+    .voice-status {
+      padding: 0 16px;
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .voice-status:not(:empty) { padding-block: 6px; }
+    .chat-input :focus-visible, .call-owner:focus-visible { outline: 2px solid var(--wa-teal); outline-offset: 2px; }
     .user-badge {
       background: var(--panel-2);
       border: 1px solid var(--border);
@@ -229,6 +255,7 @@
     }
     .chat-input input {
       flex: 1;
+      min-width: 0;
       background: var(--panel-2);
       border: none;
       border-radius: 22px;
@@ -425,10 +452,11 @@
       <div class="brand-icon">🛒</div>
       <div>
         <h1>Sharma Kirana Store</h1>
-        <p>Chat in Hinglish or tap items to add to your cart</p>
+        <p>Type or speak your order in Hinglish</p>
       </div>
     </div>
     <div class="nav-actions">
+      <!-- shop-call-link -->
       <span class="udhaar-pill" id="udhaarBadge">📒 Udhaar: ₹0</span>
       <span class="user-badge" id="userBadge">Not logged in</span>
       <button class="btn-logout" onclick="logout()">Switch Number</button>
@@ -442,8 +470,10 @@
 Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       </div>
 
+      <p id="voiceStatus" class="voice-status" role="status"></p>
       <form class="chat-input" onsubmit="event.preventDefault(); sendMessage();">
-        <input id="msgInput" type="text" placeholder="Type order... e.g. 2 Maggi, ek doodh, aur pichli baar wala biscuit" autocomplete="off" />
+        <input id="msgInput" type="text" aria-label="Order message" placeholder="Type your order…" autocomplete="off" />
+        <button id="voiceButton" type="button" class="btn-voice" aria-pressed="false" aria-describedby="voiceStatus">🎙 Speak</button>
         <button type="submit" class="btn-send">Send</button>
       </form>
     </div>
@@ -495,6 +525,9 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     }
 
     function logout() {
+      cancelVoice();
+      document.getElementById('msgInput').value = '';
+      document.getElementById('voiceStatus').textContent = '';
       activePhone = '';
       latestQuote = null;
       awaitingConf = false;
@@ -675,10 +708,112 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       await refreshCustomer();
     }
 
+    let voiceRecorder = null;
+    let voiceStream = null;
+    let voiceChunks = [];
+    const voiceButton = document.getElementById('voiceButton');
+    const voiceStatus = document.getElementById('voiceStatus');
+    const voiceInput = document.getElementById('msgInput');
+
+    function resetVoiceButton() {
+      voiceButton.setAttribute('aria-pressed', 'false');
+      voiceButton.disabled = false;
+      voiceButton.textContent = '🎙 Speak';
+    }
+
+    function cancelVoice() {
+      if (voiceRecorder && voiceRecorder.state !== 'inactive') {
+        voiceRecorder.stop();
+      }
+      if (voiceStream) {
+        voiceStream.getTracks().forEach(t => t.stop());
+        voiceStream = null;
+      }
+      voiceRecorder = null;
+      voiceChunks = [];
+      resetVoiceButton();
+    }
+
+    voiceButton.addEventListener('click', async () => {
+      if (!activePhone) return;
+      if (voiceRecorder && voiceRecorder.state === 'recording') {
+        voiceButton.disabled = true;
+        voiceStatus.textContent = 'Transcribing with Sarvam AI…';
+        voiceRecorder.stop();
+        return;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+        voiceStatus.textContent = 'Microphone recording is unavailable in this browser.';
+        return;
+      }
+
+      try {
+        voiceButton.disabled = true;
+        voiceStatus.textContent = 'Starting microphone…';
+        voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
+        voiceRecorder = mimeType ? new MediaRecorder(voiceStream, { mimeType }) : new MediaRecorder(voiceStream);
+        voiceChunks = [];
+
+        voiceRecorder.ondataavailable = e => {
+          if (e.data && e.data.size > 0) voiceChunks.push(e.data);
+        };
+
+        voiceRecorder.onstop = async () => {
+          const usedMime = voiceRecorder?.mimeType || 'audio/webm';
+          const blob = new Blob(voiceChunks, { type: usedMime });
+          if (voiceStream) {
+            voiceStream.getTracks().forEach(t => t.stop());
+            voiceStream = null;
+          }
+          voiceRecorder = null;
+          voiceChunks = [];
+
+          try {
+            const reader = new FileReader();
+            const base64 = await new Promise((resolve, reject) => {
+              reader.onloadend = () => resolve(reader.result);
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            const res = await fetch('/api/voice/stt', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ audio_base64: base64, mime_type: usedMime })
+            });
+            const data = await res.json();
+            resetVoiceButton();
+            if (!data.success || !data.transcript) {
+              voiceStatus.textContent = data.error || 'No speech detected. Tap 🎙 Speak and try again.';
+              return;
+            }
+            voiceInput.value = [voiceInput.value.trim(), data.transcript].filter(Boolean).join(' ');
+            voiceStatus.textContent = `Heard (${data.language_code || 'en-IN'}): "${data.transcript}"`;
+            await sendMessage();
+          } catch {
+            resetVoiceButton();
+            voiceStatus.textContent = 'Voice transcription failed. Please try again.';
+          }
+        };
+
+        voiceRecorder.start();
+        voiceButton.disabled = false;
+        voiceButton.setAttribute('aria-pressed', 'true');
+        voiceButton.textContent = '■ Stop';
+        voiceStatus.textContent = 'Listening (Sarvam AI)… Speak your order, then tap ■ Stop.';
+      } catch {
+        cancelVoice();
+        voiceStatus.textContent = 'Allow microphone access to use voice ordering.';
+      }
+    });
+
     async function sendMessage() {
       const input = document.getElementById('msgInput');
       const text = input.value.trim();
       if (!text) return;
+      cancelVoice();
+      voiceStatus.textContent = '';
       input.value = '';
       await sendText(text);
     }

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -115,7 +117,12 @@ async def health() -> dict:
 @app.get("/", response_class=HTMLResponse)
 @app.get("/customer", response_class=HTMLResponse)
 async def index() -> str:
-    return CUSTOMER_HTML.read_text(encoding="utf-8")
+    page = CUSTOMER_HTML.read_text(encoding="utf-8")
+    phone = os.environ.get("KIRANA_OWNER_PHONE", "").strip()
+    if re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
+        call_link = f'<a class="call-owner" href="tel:{phone}">Call shop</a>'
+        return page.replace("<!-- shop-call-link -->", call_link)
+    return page
 
 
 @app.get("/owner", response_class=HTMLResponse)
@@ -431,6 +438,42 @@ async def reset_demo() -> dict:
         recent_mcp_traces.clear()
         await sb.reset_cloud_demo()
         return {"reset": True}
+
+
+class VoiceSTTRequest(BaseModel):
+    audio_base64: str
+    mime_type: str = "audio/webm"
+
+
+@app.post("/api/voice/stt")
+async def voice_stt(req: VoiceSTTRequest) -> dict:
+    """Transcribe Hinglish/English voice order using Sarvam AI Saarika STT."""
+    sarvam_key = os.environ.get("SARVAM_API_KEY", "").strip()
+    if not sarvam_key:
+        return {"success": False, "error": "SARVAM_API_KEY is not configured."}
+
+    raw_b64 = req.audio_base64.split(",")[-1]
+    try:
+        audio_bytes = base64.b64decode(raw_b64)
+    except Exception:
+        return {"success": False, "error": "Invalid audio data."}
+
+    ext = "mp4" if "mp4" in req.mime_type else ("wav" if "wav" in req.mime_type else "webm")
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            "https://api.sarvam.ai/speech-to-text",
+            headers={"api-subscription-key": sarvam_key},
+            files={"file": (f"order.{ext}", audio_bytes, req.mime_type)},
+            data={"model": "saarika:v2.5", "language_code": "unknown"},
+        )
+    if resp.status_code != 200:
+        return {"success": False, "error": f"Sarvam STT error ({resp.status_code}): {resp.text[:200]}"}
+    data = resp.json()
+    return {
+        "success": True,
+        "transcript": (data.get("transcript") or "").strip(),
+        "language_code": data.get("language_code", ""),
+    }
 
 
 @app.post("/webhook/voice")
