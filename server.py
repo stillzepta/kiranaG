@@ -403,6 +403,188 @@ async def add_new_product(req: AddProductRequest) -> dict:
     return res
 
 
+class ScanBillRequest(BaseModel):
+    image_base64: str
+    mime_type: str = "image/jpeg"
+
+
+class ImportBillItem(BaseModel):
+    product_id: str | None = None
+    name: str
+    brand: str = "Local"
+    category: str = "staples"
+    unit: str = "packet"
+    price: float
+    quantity: int = 1
+
+
+class ImportBillRequest(BaseModel):
+    items: list[ImportBillItem]
+
+
+@app.post("/api/inventory/scan-bill")
+async def scan_bill_photo(req: ScanBillRequest) -> dict:
+    await _ensure_ready()
+    raw_b64 = req.image_base64.split(",")[-1]
+    data_uri = f"data:{req.mime_type};base64,{raw_b64}"
+
+    # Check if a vision-capable API key is available
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+
+    vision_url = ""
+    vision_key = ""
+    vision_model = ""
+    if gemini_key:
+        vision_url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        vision_key = gemini_key
+        vision_model = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+    elif openai_key:
+        vision_url = "https://api.openai.com/v1/chat/completions"
+        vision_key = openai_key
+        vision_model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+    elif openrouter_key:
+        vision_url = "https://openrouter.ai/api/v1/chat/completions"
+        vision_key = openrouter_key
+        vision_model = os.environ.get("OPENROUTER_MODEL", "google/gemini-2.0-flash-001")
+
+    extracted_items: list[dict] = []
+    vision_used = False
+
+    if vision_key:
+        import json as _json
+        payload = {
+            "model": vision_model,
+            "temperature": 0,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Extract all grocery/wholesale bill line items from this photo. "
+                                "Return ONLY valid JSON: {\"items\": [{\"name\": str, \"brand\": str, "
+                                "\"category\": \"staples\"|\"biscuits\"|\"dairy\"|\"noodles\"|\"beverages\"|\"snacks\"|\"tea_coffee\"|\"bread\", "
+                                "\"unit\": str, \"price\": number, \"quantity\": int}]}. "
+                                "price should be unit MRP/rate in INR."
+                            ),
+                        },
+                        {"type": "image_url", "image_url": {"url": data_uri}},
+                    ],
+                }
+            ],
+        }
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(
+                    vision_url,
+                    headers={"Authorization": f"Bearer {vision_key}", "Content-Type": "application/json"},
+                    json=payload,
+                )
+                if resp.status_code == 200:
+                    content = resp.json()["choices"][0]["message"]["content"] or ""
+                    m = re.search(r"\{.*\}", content, flags=re.DOTALL)
+                    if m:
+                        parsed = _json.loads(m.group(0))
+                        extracted_items = parsed.get("items", [])
+                        vision_used = True
+        except Exception:
+            pass
+
+    # Match extracted items against Inventory MCP
+    trace: list[dict] = []
+    annotated: list[dict] = []
+    for it in extracted_items:
+        name = str(it.get("name") or "").strip()
+        if not name:
+            continue
+        search = await hub.call_tool("search_product", {"query": name}, trace=trace)
+        matches = search.get("matches", [])
+        best = matches[0] if matches and matches[0].get("match_score", 0) >= 80 else None
+        annotated.append(
+            {
+                "product_id": best["id"] if best else None,
+                "action": "restock" if best else "new",
+                "name": best["name"] if best else name,
+                "brand": best["brand"] if best else str(it.get("brand") or "Local"),
+                "category": best["category"] if best else str(it.get("category") or "staples"),
+                "unit": best["unit"] if best else str(it.get("unit") or "packet"),
+                "price": float(it.get("price") or (best["price"] if best else 20)),
+                "quantity": max(1, int(it.get("quantity") or 1)),
+            }
+        )
+
+    if trace:
+        recent_mcp_traces[:0] = trace
+        del recent_mcp_traces[40:]
+
+    return {
+        "success": True,
+        "vision_used": vision_used,
+        "items": annotated,
+        "note": (
+            f"Detected {len(annotated)} item(s) from bill photo. Review and click Import All."
+            if vision_used
+            else "Bill photo attached! Add GEMINI_API_KEY/OPENAI_API_KEY for auto-OCR, or enter the bill items below to import."
+        ),
+    }
+
+
+@app.post("/api/inventory/import-bill")
+async def import_bill_items(req: ImportBillRequest) -> dict:
+    await _ensure_ready()
+    trace: list[dict] = []
+    restocked = 0
+    added = 0
+    results = []
+
+    for it in req.items:
+        if it.quantity <= 0 or it.price <= 0 or not it.name.strip():
+            continue
+        pid = it.product_id
+        if not pid:
+            search = await hub.call_tool("search_product", {"query": it.name.strip()}, trace=trace)
+            matches = search.get("matches", [])
+            if matches and matches[0].get("match_score", 0) >= 80:
+                pid = matches[0]["id"]
+
+        if pid:
+            res = await hub.call_tool(
+                "update_inventory",
+                {"product_id": pid, "delta": int(it.quantity)},
+                trace=trace,
+            )
+            if res.get("success"):
+                restocked += 1
+                results.append({"action": "restock", "name": res["name"], "new_stock": res["new_stock"]})
+        else:
+            res = await hub.call_tool(
+                "add_product",
+                {
+                    "name": it.name.strip(),
+                    "brand": it.brand.strip() or "Local",
+                    "category": it.category,
+                    "unit": it.unit.strip() or "packet",
+                    "price_rupees": float(it.price),
+                    "stock": int(it.quantity),
+                    "low_stock_threshold": 5,
+                    "aliases": [],
+                },
+                trace=trace,
+            )
+            if res.get("success"):
+                added += 1
+                results.append({"action": "new", "name": res["product"]["name"], "new_stock": res["product"]["stock"]})
+
+    if trace:
+        recent_mcp_traces[:0] = list(reversed(trace))
+        del recent_mcp_traces[40:]
+
+    return {"success": True, "added": added, "restocked": restocked, "results": results}
+
+
 @app.post("/api/inventory/restock")
 async def restock_item(req: RestockRequest) -> dict:
     await _ensure_ready()

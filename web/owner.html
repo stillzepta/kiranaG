@@ -168,6 +168,22 @@
           <button type="submit" class="primary" style="grid-column:1 / -1;">Add Product to Store</button>
         </form>
       </details>
+      <details id="scanBillBox" class="card" style="margin-top:12px;">
+        <summary>📸 Scan Wholesale Bill Photo</summary>
+        <div style="display:grid;gap:10px;margin-top:10px;">
+          <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap;">
+            <input type="file" id="billPhotoInput" accept="image/*" capture="environment" style="flex:1;min-width:200px;">
+            <button type="button" id="scanBillBtn" class="primary">Scan Bill Photo</button>
+          </div>
+          <img id="billPreview" alt="Wholesale bill preview" style="display:none;max-height:200px;border-radius:8px;border:1px solid var(--border);object-fit:contain;">
+          <p id="scanBillNote" class="muted" style="margin:0;font-size:13px;">Upload a photo of your supplier bill to extract items, or click Scan / + Add Row to enter items for bulk restock.</p>
+          <div id="billImportRows" style="display:grid;gap:8px;"></div>
+          <div class="row" style="gap:8px;flex-wrap:wrap;">
+            <button type="button" id="addBillRowBtn">+ Add Row</button>
+            <button type="button" id="importBillBtn" class="primary" style="display:none;">Import All to Inventory</button>
+          </div>
+        </div>
+      </details>
       <div id="stockList" class="list"></div>
     </section>
     <section id="billsPanel" aria-label="Bills" hidden><div id="billList" class="list"></div></section>
@@ -541,6 +557,107 @@
         byId('addProductBox').open = false;
         byId('lowOnly').checked = false;
         await refresh(`Listed "${res.product.name}" (₹${res.product.price}, ${res.product.stock} in stock).`);
+      });
+    });
+
+    let billImageDataUrl = '';
+
+    function appendBillRow(item = {}) {
+      const rows = byId('billImportRows');
+      const row = document.createElement('div');
+      row.className = 'bill-import-row';
+      row.style.cssText = 'display:grid;grid-template-columns:2fr 90px 80px 110px 40px;gap:6px;align-items:center;';
+      const isRestock = item.action === 'restock' || Boolean(item.product_id);
+      row.dataset.productId = item.product_id || '';
+      row.dataset.brand = item.brand || 'Local';
+      row.dataset.category = item.category || 'staples';
+      row.dataset.unit = item.unit || 'packet';
+      row.innerHTML = `
+        <input type="text" class="bill-name" placeholder="Product name" value="${String(item.name || '').replace(/"/g, '&quot;')}">
+        <input type="number" class="bill-price" placeholder="₹" min="0" step="0.5" value="${item.price ?? 0}">
+        <input type="number" class="bill-qty" placeholder="Qty" min="1" step="1" value="${item.quantity ?? 1}">
+        <span class="muted" style="font-size:12px;">${isRestock ? 'Restock existing' : 'New product'}</span>
+        <button type="button" class="remove-bill-row" aria-label="Remove row" style="padding:4px 8px;">✕</button>
+      `;
+      rows.appendChild(row);
+      byId('importBillBtn').style.display = 'inline-flex';
+    }
+
+    byId('billPhotoInput').addEventListener('change', event => {
+      const file = event.target.files?.[0];
+      const preview = byId('billPreview');
+      if (!file) {
+        billImageDataUrl = '';
+        preview.style.display = 'none';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        billImageDataUrl = String(reader.result || '');
+        preview.src = billImageDataUrl;
+        preview.style.display = 'block';
+      };
+      reader.readAsDataURL(file);
+    });
+
+    byId('addBillRowBtn').addEventListener('click', () => {
+      appendBillRow({ name: '', price: 0, quantity: 1, action: 'new' });
+    });
+
+    byId('billImportRows').addEventListener('click', event => {
+      const btn = event.target.closest('.remove-bill-row');
+      if (!btn) return;
+      btn.closest('.bill-import-row')?.remove();
+      if (!byId('billImportRows').children.length) {
+        byId('importBillBtn').style.display = 'none';
+      }
+    });
+
+    byId('scanBillBtn').addEventListener('click', () => {
+      if (!billImageDataUrl) {
+        byId('scanBillNote').textContent = 'Please select a bill photo first, or use + Add Row.';
+        return;
+      }
+      const [meta, b64] = billImageDataUrl.split(',');
+      const mimeMatch = (meta || '').match(/data:([^;]+);/);
+      const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+      run(byId('scanBillBtn'), async () => {
+        const res = await request('/api/inventory/scan-bill', { image_base64: b64 || billImageDataUrl, mime_type: mimeType });
+        const rows = byId('billImportRows');
+        rows.innerHTML = '';
+        (res.items || []).forEach(item => appendBillRow(item));
+        byId('scanBillNote').textContent = res.note || `Found ${(res.items || []).length} item(s). Review and click Import All to Inventory.`;
+        if (!(res.items || []).length) {
+          appendBillRow({ name: '', price: 0, quantity: 1, action: 'new' });
+        }
+      });
+    });
+
+    byId('importBillBtn').addEventListener('click', () => {
+      const rows = Array.from(byId('billImportRows').querySelectorAll('.bill-import-row'));
+      const items = rows.map(row => ({
+        product_id: row.dataset.productId || null,
+        name: row.querySelector('.bill-name')?.value?.trim() || '',
+        brand: row.dataset.brand || 'Local',
+        category: row.dataset.category || 'staples',
+        unit: row.dataset.unit || 'packet',
+        price: Number(row.querySelector('.bill-price')?.value || 0),
+        quantity: Number(row.querySelector('.bill-qty')?.value || 1),
+      })).filter(it => it.name && it.quantity > 0);
+      if (!items.length) {
+        byId('scanBillNote').textContent = 'Add at least one valid item with name and quantity.';
+        return;
+      }
+      run(byId('importBillBtn'), async () => {
+        const res = await request('/api/inventory/import-bill', { items });
+        byId('billImportRows').innerHTML = '';
+        byId('importBillBtn').style.display = 'none';
+        byId('billPhotoInput').value = '';
+        byId('billPreview').style.display = 'none';
+        billImageDataUrl = '';
+        byId('scanBillBox').open = false;
+        byId('lowOnly').checked = false;
+        await refresh(`Imported bill: ${res.restocked} restocked, ${res.added} new product(s) added.`);
       });
     });
 
