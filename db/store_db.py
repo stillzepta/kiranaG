@@ -1,4 +1,4 @@
-"""SQLite database schema and seed data for Sharma Kirana Store."""
+"""SQLite database schema and seed data for Sharma Kirana Store (integer paise pricing)."""
 
 from __future__ import annotations
 
@@ -16,21 +16,29 @@ def get_db_path() -> str:
     return os.environ.get("KIRANA_DB_PATH", DEFAULT_DB_PATH)
 
 
-def get_connection(db_path: str | None = None) -> sqlite3.Connection:
+def get_connection(db_path: str | None = None, timeout: float = 10.0) -> sqlite3.Connection:
     path = db_path or get_db_path()
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=timeout, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+def format_paise(paise: int) -> str:
+    """Format integer paise as clean INR string (e.g. 7600 -> '₹76', 7650 -> '₹76.50')."""
+    rupees, rem = divmod(int(paise), 100)
+    if rem == 0:
+        return f"₹{rupees}"
+    return f"₹{rupees}.{rem:02d}"
 
 
 def init_db(db_path: str | None = None, reset: bool = False) -> str:
     path = db_path or get_db_path()
     conn = get_connection(path)
     cur = conn.cursor()
-
     cur.executescript(
         """
+
         CREATE TABLE IF NOT EXISTS suppliers (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -46,7 +54,7 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
             brand TEXT NOT NULL,
             category TEXT NOT NULL,
             unit TEXT NOT NULL,
-            price REAL NOT NULL,
+            price_paise INTEGER NOT NULL,
             stock INTEGER NOT NULL,
             low_stock_threshold INTEGER NOT NULL DEFAULT 5,
             aliases TEXT NOT NULL,
@@ -61,19 +69,21 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
             phone TEXT UNIQUE NOT NULL,
             nickname TEXT,
             preferences TEXT NOT NULL DEFAULT '{}',
-            udhaar_balance REAL NOT NULL DEFAULT 0.0,
+            udhaar_balance_paise INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS bills (
             id TEXT PRIMARY KEY,
+            checkout_id TEXT UNIQUE,
             customer_id TEXT NOT NULL,
             items_json TEXT NOT NULL,
-            subtotal REAL NOT NULL,
-            discount REAL NOT NULL DEFAULT 0.0,
-            total REAL NOT NULL,
+            subtotal_paise INTEGER NOT NULL,
+            discount_paise INTEGER NOT NULL DEFAULT 0,
+            total_paise INTEGER NOT NULL,
             payment_mode TEXT NOT NULL DEFAULT 'UPI/Cash',
             status TEXT NOT NULL DEFAULT 'confirmed',
+            receipt_text TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
             FOREIGN KEY (customer_id) REFERENCES customers(id)
         );
@@ -92,7 +102,7 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
             product_name TEXT NOT NULL,
             category TEXT NOT NULL,
             quantity INTEGER NOT NULL,
-            unit_price REAL NOT NULL,
+            unit_price_paise INTEGER NOT NULL,
             purchased_at TEXT NOT NULL,
             FOREIGN KEY (customer_id) REFERENCES customers(id),
             FOREIGN KEY (product_id) REFERENCES products(id)
@@ -107,6 +117,7 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
             message_text TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'draft',
             created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
             FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
         );
         """
@@ -124,7 +135,6 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
     if existing == 0:
         _seed_data(cur)
 
-    conn.commit()
     conn.close()
     return path
 
@@ -162,7 +172,6 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
     )
 
     products = [
-        # Noodles
         (
             "prod_maggi",
             "Maggi 2-Minute Masala Noodles (70g)",
@@ -182,7 +191,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Sunfeast",
             "noodles",
             "packet",
-            14.0,
+            1400,
             12,
             5,
             json.dumps(["yippee", "yippe", "sunfeast noodles"]),
@@ -195,22 +204,21 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Nissin",
             "noodles",
             "packet",
-            15.0,
+            1500,
             8,
             4,
             json.dumps(["top ramen", "ramen"]),
             json.dumps(["prod_maggi", "prod_yippee"]),
             "sup_fmcg",
         ),
-        # Dairy & Bread
         (
             "prod_doodh_amul",
             "Amul Taaza Toned Milk (500ml)",
             "Amul",
             "dairy",
             "packet",
-            28.0,
-            4,  # Intentionally near low-stock threshold (5) -> drops to 3 and triggers alert!
+            2800,
+            4,
             5,
             json.dumps(["doodh", "milk", "amul doodh", "amul taaza", "taaza", "toned milk"]),
             json.dumps(["prod_doodh_mother", "prod_doodh_fullcream"]),
@@ -222,7 +230,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Mother Dairy",
             "dairy",
             "packet",
-            28.0,
+            2800,
             10,
             5,
             json.dumps(["mother dairy", "mother dairy milk", "mother dairy doodh"]),
@@ -235,7 +243,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Amul",
             "dairy",
             "packet",
-            34.0,
+            3400,
             6,
             4,
             json.dumps(["amul gold", "full cream milk", "full cream doodh"]),
@@ -248,7 +256,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Harvest Gold",
             "bread",
             "loaf",
-            45.0,
+            4500,
             7,
             3,
             json.dumps(["bread", "double roti", "harvest gold"]),
@@ -261,24 +269,23 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Amul",
             "dairy",
             "pack",
-            58.0,
+            5800,
             3,
-            4,  # Already low stock
+            4,
             json.dumps(["butter", "makkhan", "amul butter"]),
             json.dumps([]),
             "sup_dairy",
         ),
-        # Biscuits (Good Day Butter is OUT OF STOCK for the live demo challenge!)
         (
             "prod_goodday",
             "Britannia Good Day Butter Biscuit (75g)",
             "Britannia",
             "biscuits",
             "packet",
-            20.0,
-            0,  # OUT OF STOCK for live demo!
+            2000,
+            0,
             6,
-            json.dumps(["good day", "goodday", "butter biscuit", "good day butter", "biscuit"]),
+            json.dumps(["good day", "goodday", "butter biscuit", "good day butter"]),
             json.dumps(["prod_moms_magic", "prod_parleg", "prod_marie"]),
             "sup_fmcg",
         ),
@@ -288,7 +295,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Sunfeast",
             "biscuits",
             "packet",
-            20.0,
+            2000,
             14,
             5,
             json.dumps(["moms magic", "mom's magic", "cashew biscuit", "sunfeast biscuit"]),
@@ -301,7 +308,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Parle",
             "biscuits",
             "packet",
-            10.0,
+            1000,
             25,
             8,
             json.dumps(["parle g", "parle-g", "parleg", "glucose biscuit"]),
@@ -314,21 +321,20 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Britannia",
             "biscuits",
             "packet",
-            25.0,
+            2500,
             9,
             4,
             json.dumps(["marie", "marie gold", "tea biscuit"]),
             json.dumps(["prod_goodday", "prod_parleg"]),
             "sup_fmcg",
         ),
-        # Staples & Daily Essentials
         (
             "prod_atta",
             "Aashirvaad Shudh Chakki Atta (5kg)",
             "Aashirvaad",
             "staples",
             "bag",
-            245.0,
+            24500,
             6,
             3,
             json.dumps(["atta", "aata", "aashirvaad atta", "flour"]),
@@ -341,8 +347,8 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Tata",
             "tea_coffee",
             "pack",
-            145.0,
-            2,  # Low stock
+            14500,
+            2,
             4,
             json.dumps(["chai", "chai patti", "tata tea", "tea"]),
             json.dumps([]),
@@ -354,7 +360,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Madhur",
             "staples",
             "pack",
-            52.0,
+            5200,
             11,
             5,
             json.dumps(["cheeni", "chini", "sugar", "shakkar"]),
@@ -367,7 +373,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Coca-Cola",
             "beverages",
             "bottle",
-            40.0,
+            4000,
             15,
             6,
             json.dumps(["coke", "coca cola", "cola", "cold drink", "thanda"]),
@@ -377,7 +383,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
     ]
     cur.executemany(
         """INSERT INTO products
-        (id, name, brand, category, unit, price, stock, low_stock_threshold, aliases, substitute_ids, supplier_id)
+        (id, name, brand, category, unit, price_paise, stock, low_stock_threshold, aliases, substitute_ids, supplier_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         products,
     )
@@ -389,8 +395,12 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Rahul Sharma",
             "9876543210",
             "Rahul bhai",
-            json.dumps({"usual_milk": "Amul Taaza Toned Milk (500ml)", "usual_biscuit": "Britannia Good Day Butter Biscuit (75g)", "sunday_habit": "Buys Maggi every Sunday"}),
-            0.0,
+            json.dumps({
+                "usual_milk": "Amul Taaza Toned Milk (500ml)",
+                "usual_biscuit": "Britannia Good Day Butter Biscuit (75g)",
+                "sunday_habit": "Buys Maggi every Sunday",
+            }),
+            0,
             (now - timedelta(days=90)).isoformat(),
         ),
         (
@@ -398,17 +408,19 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Priya Verma",
             "9811223344",
             "Priya ji",
-            json.dumps({"usual_tea": "Tata Tea Gold (250g)", "usual_biscuit": "Britannia Marie Gold Biscuit (120g)"}),
-            120.0,
+            json.dumps({
+                "usual_tea": "Tata Tea Gold (250g)",
+                "usual_biscuit": "Britannia Marie Gold Biscuit (120g)",
+            }),
+            12000,
             (now - timedelta(days=45)).isoformat(),
         ),
     ]
     cur.executemany(
-        "INSERT INTO customers (id, name, phone, nickname, preferences, udhaar_balance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO customers (id, name, phone, nickname, preferences, udhaar_balance_paise, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         customers,
     )
 
-    # Seed Rahul's past purchases (including Good Day Butter Biscuit last time & Maggi on Sundays!)
     past_purchases = [
         (
             "cust_rahul",
@@ -417,7 +429,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Maggi 2-Minute Masala Noodles (70g)",
             "noodles",
             4,
-            14.0,
+            1400,
             (now - timedelta(days=7)).isoformat(),
         ),
         (
@@ -427,7 +439,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Britannia Good Day Butter Biscuit (75g)",
             "biscuits",
             2,
-            20.0,
+            2000,
             (now - timedelta(days=4)).isoformat(),
         ),
         (
@@ -437,7 +449,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Amul Taaza Toned Milk (500ml)",
             "dairy",
             1,
-            28.0,
+            2800,
             (now - timedelta(days=2)).isoformat(),
         ),
         (
@@ -447,7 +459,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Tata Tea Gold (250g)",
             "tea_coffee",
             1,
-            145.0,
+            14500,
             (now - timedelta(days=5)).isoformat(),
         ),
         (
@@ -457,33 +469,34 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Britannia Marie Gold Biscuit (120g)",
             "biscuits",
             2,
-            25.0,
+            2500,
             (now - timedelta(days=5)).isoformat(),
         ),
     ]
     cur.executemany(
         """INSERT INTO customer_purchases
-        (customer_id, bill_id, product_id, product_name, category, quantity, unit_price, purchased_at)
+        (customer_id, bill_id, product_id, product_name, category, quantity, unit_price_paise, purchased_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
         past_purchases,
     )
 
-    # Seed historical bill for reference
     cur.execute(
-        """INSERT INTO bills (id, customer_id, items_json, subtotal, discount, total, payment_mode, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO bills (id, checkout_id, customer_id, items_json, subtotal_paise, discount_paise, total_paise, payment_mode, status, receipt_text, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             "BILL-1001",
+            "seed-bill-1001",
             "cust_rahul",
             json.dumps([
-                {"product_id": "prod_maggi", "name": "Maggi 2-Minute Masala Noodles (70g)", "qty": 4, "unit_price": 14.0, "line_total": 56.0},
-                {"product_id": "prod_goodday", "name": "Britannia Good Day Butter Biscuit (75g)", "qty": 2, "unit_price": 20.0, "line_total": 40.0},
+                {"product_id": "prod_maggi", "name": "Maggi 2-Minute Masala Noodles (70g)", "qty": 4, "unit": "packet", "unit_price_paise": 1400, "line_total_paise": 5600, "unit_price": 14.0, "line_total": 56.0},
+                {"product_id": "prod_goodday", "name": "Britannia Good Day Butter Biscuit (75g)", "qty": 2, "unit": "packet", "unit_price_paise": 2000, "line_total_paise": 4000, "unit_price": 20.0, "line_total": 40.0},
             ]),
-            96.0,
-            0.0,
-            96.0,
+            9600,
+            0,
+            9600,
             "UPI",
             "paid",
+            "🧾 *Sharma Kirana Store — BILL-1001*\nCustomer: Rahul Sharma\n\n1. Maggi 2-Minute Masala Noodles (70g) × 4 = ₹56\n2. Britannia Good Day Butter Biscuit (75g) × 2 = ₹40\n\n*Total: ₹96* (UPI)",
             (now - timedelta(days=4)).isoformat(),
         ),
     )
@@ -504,4 +517,14 @@ def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
             d["preferences"] = json.loads(d["preferences"])
         except json.JSONDecodeError:
             pass
+    if "price_paise" in d:
+        d["price"] = round(d["price_paise"] / 100.0, 2)
+    if "unit_price_paise" in d:
+        d["unit_price"] = round(d["unit_price_paise"] / 100.0, 2)
+    if "subtotal_paise" in d:
+        d["subtotal"] = round(d["subtotal_paise"] / 100.0, 2)
+    if "discount_paise" in d:
+        d["discount"] = round(d["discount_paise"] / 100.0, 2)
+    if "total_paise" in d:
+        d["total"] = round(d["total_paise"] / 100.0, 2)
     return d

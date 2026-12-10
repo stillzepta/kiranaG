@@ -1,39 +1,99 @@
 # Apna Kirana AI — MCP-Powered Kirana Store Agent
 
-An AI agent for neighbourhood Indian kirana stores that understands casual **Hinglish** WhatsApp orders, remembers regular customers' past purchases, checks stock, suggests substitutes when an item is out of stock, generates itemized bills, flags low-stock products, and drafts WhatsApp reorder messages to suppliers — all connected through **4 real MCP servers** over `stdio`.
+A browser-based ordering assistant and shopkeeper dashboard for a neighbourhood Indian kirana store, powered by **4 real MCP servers** connected over `stdio`, SQLite persistence with integer-paise pricing, and atomic checkout transactions.
 
 ## Architecture (4 MCP Servers)
 
 1. **`kirana-inventory`** ([mcp_servers/inventory_server.py](mcp_servers/inventory_server.py))
-   - `search_product`, `check_availability`, `update_inventory`, `get_low_stock_products`, `suggest_alternatives`, `list_inventory`
-2. **`kirana-billing`** ([mcp_servers/billing_server.py](mcp_servers/billing_server.py))
-   - `calculate_bill`, `generate_bill`, `get_bill`, `list_recent_bills`
-3. **`kirana-customer-memory`** ([mcp_servers/customer_memory_server.py](mcp_servers/customer_memory_server.py))
-   - `get_customer_profile`, `get_purchase_history`, `recall_last_item`, `record_purchase`
+   - Resolves Hinglish aliases (`doodh`, `maggi`, `cheeni`), detects ambiguous matches, checks availability, offers quantity-aware substitutes (`suggest_alternatives(product_id, min_quantity)`), and flags low-stock products.
+2. **`kirana-customer-memory`** ([mcp_servers/customer_memory_server.py](mcp_servers/customer_memory_server.py))
+   - Resolves customer identity (`get_customer_profile`), retrieves purchase history (`get_purchase_history`), and recalls vague references (`recall_last_item` for *"pichli baar wala biscuit"*).
+3. **`kirana-billing`** ([mcp_servers/billing_server.py](mcp_servers/billing_server.py))
+   - Calculates quotes from catalog prices in integer paise (`calculate_bill`, aggregating duplicates and rejecting invalid quantities).
+   - Owns the atomic confirmed checkout (`checkout_order` with stable `checkout_id` idempotency): rechecks stock & prices, persists bill, deducts inventory, and records purchase history in one SQLite transaction.
 4. **`kirana-supplier`** ([mcp_servers/supplier_server.py](mcp_servers/supplier_server.py))
-   - `get_supplier_for_product`, `draft_reorder_message`, `list_reorder_drafts`, `mark_draft_sent`
+   - Prepares editable reorder drafts grouped by supplier (`draft_reorder_message`, `update_reorder_draft`, `list_reorder_drafts`) for review in the shopkeeper dashboard.
 
-## Quick Start
+## Setup
 
-### 1. Run the WhatsApp-Style Web UI + Live MCP Dashboard
 ```bash
 cd /Users/dhairya/Desktop/kirana-store-agent
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+## Demo & Test Commands
+
+### 1. Run the Web UI & Shopkeeper Dashboard
+```bash
 .venv/bin/python run_demo.py
 ```
 
-### 2. Run the Terminal CLI Chat
+### 2. Live Demo Flow (as Rahul Sharma — `9876543210`)
+1. **Order:** `"Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha."`
+   - Recalls **Britannia Good Day Butter Biscuit (75g)** from Rahul's history, sees it is out of stock, and offers quantity-aware substitutes (**Britannia Marie Gold**, **Sunfeast Mom's Magic**, **Parle-G Gold**).
+2. **Choose Substitute:** `"Mom's Magic"`
+   - Resolves the cart, shows the **₹76** itemized quote (`2× Maggi ₹28 + 1× Amul Taaza ₹28 + 1× Mom's Magic ₹20`), and waits for explicit confirmation.
+3. **Confirm:** `"Confirm"`
+   - Runs atomic `checkout_order` via Billing MCP, generates **BILL-1002**, deducts inventory (`Maggi` 18→16, `Amul Taaza` 4→3, `Mom's Magic` 14→13), records purchase history, flags low-stock alerts, and creates editable supplier reorder drafts in the **Supplier Drafts** tab.
+
+### 3. Run the Terminal CLI
 ```bash
 .venv/bin/python cli_chat.py
 ```
 
-### 3. Run the End-to-End Demo Test
+### 4. Connect to Real WhatsApp (Open-Source QR Bridge)
+In a second terminal (while `run_demo.py` is running on port `8000`):
+```bash
+cd /Users/dhairya/Desktop/kirana-store-agent/whatsapp_bridge
+npm install
+DEMO_CUSTOMER=9876543210 npm start
+```
+Scan the QR code in **WhatsApp → Linked Devices → Link a Device**, then send `"Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha."` on WhatsApp! (Set `DEMO_CUSTOMER` only if you want any incoming WhatsApp number to use Rahul's seeded demo history; omit it to use each sender's own 10-digit phone number.)
+
+Alternatively, `server.py` also exposes:
+- **Twilio WhatsApp Sandbox Webhook** at `POST /webhook/twilio` (receives `application/x-www-form-urlencoded` `From`/`Body` and returns TwiML XML; set `DEMO_CUSTOMER=9876543210` if you want any WhatsApp number to use Rahul's demo history).
+- **Meta WhatsApp Cloud API Webhook** at `GET/POST /webhook/whatsapp` (configured via `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN`, and `WHATSAPP_PHONE_NUMBER_ID`).
+
+### 5. Run Acceptance & Regression Tests
 ```bash
 .venv/bin/python tests/test_demo_flow.py
 ```
 
-### 4. Live Demo Challenge Flow
-Try sending as **Rahul Sharma (`9876543210`)**:
-1. `"Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha."`
-   - Recalls **Britannia Good Day Butter Biscuit** from Rahul's purchase history, detects it is **out of stock**, quotes available items (`2× Maggi + 1× Amul Taaza Doodh = ₹56`), and suggests substitutes (**Sunfeast Mom's Magic**, **Parle-G Gold**, **Britannia Marie Gold**).
-2. `"Haan Mom's Magic de do"`
-   - Deducts inventory, generates **BILL-1002** (`₹76`), updates Rahul's memory, flags **Amul Taaza Milk** (`3 left`) & **Good Day** (`0 left`) as low-stock, and drafts WhatsApp reorder messages to **Gupta Wholesale** and **Amul Dairy**.
+## Connect WhatsApp Cloud API
+
+WhatsApp calls the FastAPI webhook, which uses the same agent and four local MCP
+servers as browser chat. Deploy the repo with a persistent SQLite volume and one
+application worker for the demo carts. GitHub stores the code. The running
+FastAPI process hosts the webhook and starts the MCP processes.
+
+1. In Meta's WhatsApp API Setup, add your phone as a test recipient and send a
+   sample message. Copy the test sender's **Phone Number ID**, the access token,
+   and the Meta app secret.
+2. Set these variables in your shell or hosting platform's secret settings.
+   The launcher reads the process environment.
+
+   | Variable | Value |
+   | --- | --- |
+   | `WHATSAPP_VERIFY_TOKEN` | A random string you create and also enter in Meta |
+   | `WHATSAPP_APP_SECRET` | Meta app secret for webhook signature verification |
+   | `WHATSAPP_ACCESS_TOKEN` | Cloud API bearer token |
+   | `WHATSAPP_PHONE_NUMBER_ID` | Test or registered sender's Phone Number ID |
+   | `WHATSAPP_GRAPH_VERSION` | Graph API version shown in Meta's sample request, including the leading `v` |
+   | `WHATSAPP_DEMO_SENDER` | Optional verified tester's WhatsApp number with country code and digits only, mapped to Rahul's demo profile |
+
+3. Run `.venv/bin/python run_demo.py`. Configure your HTTPS tunnel or reverse
+   proxy to expose only `/webhooks/whatsapp`. Keep the demo's browser, state,
+   and reset routes private.
+4. Set Meta's callback to `https://YOUR-HOST/webhooks/whatsapp`, enter the verify
+   token and subscribe to the `messages` webhook field.
+5. Message the test number from the configured tester phone. Send the demo order,
+   then `Mom's Magic`, then `Confirm`. The same ₹76 checkout should return as
+   a WhatsApp receipt and appear under Bills in the browser.
+
+For registered non-demo customers, store the phone as WhatsApp sends it
+(country code and digits only). Unregistered numbers are directed to the
+shopkeeper. Text replies are supported. Supplier drafts remain in the dashboard.
+Incoming message IDs are stored in SQLite to avoid reprocessing repeat callbacks.
+If a worker stops midway through handling a new order, check the dashboard
+before asking the customer to retry their confirmation.

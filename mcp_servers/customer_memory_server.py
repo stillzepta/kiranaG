@@ -31,6 +31,7 @@ def get_customer_profile(identifier: str) -> dict:
 
     for row in rows:
         c = row_to_dict(row)
+        c_digits = "".join(ch for ch in c["phone"] if ch.isdigit())
         if (
             c["id"].lower() == q
             or c["phone"].lower() == q
@@ -122,7 +123,7 @@ def recall_last_item(customer_id: str, hint: str) -> dict:
     h = hint.strip().lower()
     conn = get_connection()
     rows = conn.execute(
-        """SELECT cp.*, p.price AS current_price, p.stock AS current_stock, p.unit AS unit
+        """SELECT cp.*, p.price_paise AS current_price_paise, p.stock AS current_stock, p.unit AS unit
         FROM customer_purchases cp
         JOIN products p ON cp.product_id = p.id
         WHERE cp.customer_id = ?
@@ -200,12 +201,13 @@ def record_purchase(customer_id: str, bill_id: str, items: list[dict]) -> dict:
     for item in items:
         pid = item.get("product_id")
         qty = int(item.get("quantity") or item.get("qty") or 1)
-        row = conn.execute("SELECT name, category, price FROM products WHERE id = ?", (pid,)).fetchone()
+        row = conn.execute("SELECT name, category, price_paise FROM products WHERE id = ?", (pid,)).fetchone()
         if not row:
             continue
+        unit_price_paise = int(item.get("unit_price_paise", row["price_paise"]))
         conn.execute(
             """INSERT INTO customer_purchases
-            (customer_id, bill_id, product_id, product_name, category, quantity, unit_price, purchased_at)
+            (customer_id, bill_id, product_id, product_name, category, quantity, unit_price_paise, purchased_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 customer_id,
@@ -214,7 +216,7 @@ def record_purchase(customer_id: str, bill_id: str, items: list[dict]) -> dict:
                 row["name"],
                 row["category"],
                 qty,
-                float(item.get("unit_price", row["price"])),
+                unit_price_paise,
                 now,
             ),
         )

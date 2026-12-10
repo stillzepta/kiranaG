@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Apna Kirana AI — MCP Store Agent</title>
+  <title>Sharma Kirana Chat</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -26,14 +26,16 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
-      height: 100vh;
+      height: 100dvh;
       display: flex;
       flex-direction: column;
     }
-    header {
+    .app-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
       padding: 12px 20px;
       background: var(--panel-2);
       border-bottom: 1px solid var(--border);
@@ -46,7 +48,7 @@
     }
     .brand h1 { font-size: 16px; font-weight: 700; }
     .brand p { font-size: 12px; color: var(--muted); }
-    .header-actions { display: flex; align-items: center; gap: 10px; }
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     select, button {
       background: var(--panel);
       color: var(--text);
@@ -62,32 +64,17 @@
 
     .main {
       flex: 1;
-      display: grid;
-      grid-template-columns: 440px 1fr;
-      overflow: hidden;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
     }
-    @media (max-width: 960px) {
-      .main { grid-template-columns: 1fr; overflow-y: auto; }
-    }
-
-    /* Left: WhatsApp Chat */
     .chat-col {
       display: flex;
       flex-direction: column;
-      border-right: 1px solid var(--border);
+      width: min(100%, 860px);
       background: #0b141a;
-      height: 100%;
-      overflow: hidden;
+      border-inline: 1px solid var(--border);
     }
-    .wa-header {
-      background: var(--wa-green);
-      padding: 12px 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .wa-header .title { font-weight: 600; font-size: 15px; }
-    .wa-header .sub { font-size: 11px; color: #d1fae5; }
     .quick-prompts {
       display: flex;
       flex-wrap: wrap;
@@ -109,7 +96,8 @@
     .chat-messages {
       flex: 1;
       overflow-y: auto;
-      padding: 14px;
+      min-height: 0;
+      padding: clamp(14px, 3vw, 28px);
       display: flex;
       flex-direction: column;
       gap: 10px;
@@ -118,8 +106,8 @@
       max-width: 86%;
       padding: 9px 12px;
       border-radius: 10px;
-      font-size: 13.5px;
-      line-height: 1.45;
+      font-size: 15px;
+      line-height: 1.55;
       white-space: pre-wrap;
       word-break: break-word;
     }
@@ -148,21 +136,43 @@
     }
     .chat-input input {
       flex: 1;
+      min-width: 0;
       background: #2a3942;
       border: none;
       border-radius: 20px;
       padding: 10px 14px;
       color: #fff;
       font-size: 14px;
-      outline: none;
+      outline-offset: 2px;
     }
 
-    /* Right: MCP Dashboard */
+    button:disabled { cursor: wait; opacity: 0.65; }
+    .chat-status { padding: 0 14px; color: var(--muted); font-size: 13px; }
+    .chat-status:not(:empty) { padding-block: 8px; }
+
+    dialog {
+      margin: auto;
+      width: min(94vw, 850px);
+      max-height: 88dvh;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      color: var(--text);
+      background: var(--bg);
+    }
+    dialog::backdrop { background: rgb(2 6 23 / 75%); }
+    .dialog-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+    }
+    .dialog-header h2 { font-size: 16px; }
+
     .dash-col {
       display: flex;
       flex-direction: column;
-      overflow: hidden;
-      background: var(--bg);
+      height: min(650px, 86dvh);
     }
     .tabs {
       display: flex;
@@ -244,12 +254,12 @@
   </style>
 </head>
 <body>
-  <header>
+  <header class="app-header">
     <div class="brand">
       <div class="brand-icon">🛒</div>
       <div>
-        <h1>Sharma Kirana Store — AI Agent</h1>
-        <p>4 Live MCP Servers: Inventory • Billing • Customer Memory • Supplier</p>
+        <h1>Sharma Kirana Store</h1>
+        <p>Order in English or Hinglish</p>
       </div>
     </div>
     <div class="header-actions">
@@ -262,17 +272,8 @@
     </div>
   </header>
 
-  <div class="main">
-    <!-- Left: WhatsApp Chat -->
-    <div class="chat-col">
-      <div class="wa-header">
-        <div>
-          <div class="title">WhatsApp Order Bot • Sharma Kirana</div>
-          <div class="sub">Understands Hinglish, memory &amp; smart substitutes</div>
-        </div>
-        <span style="font-size:12px; color:#a7f3d0;">● Online</span>
-      </div>
-
+  <main class="main">
+    <section class="chat-col" aria-label="Order chat">
       <div class="quick-prompts">
         <button class="chip" onclick="sendQuick('Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha.')">🎯 Judge Demo Challenge</button>
         <button class="chip" onclick="sendQuick('Bhaiya kya kam hai store mein?')">⚠️ Low Stock</button>
@@ -280,19 +281,23 @@
         <button class="chip" onclick="sendQuick('Supplier ko reorder bhejo')">📦 Draft Reorder</button>
       </div>
 
-      <div class="chat-messages" id="chatMessages">
-        <div class="msg bot">Namaste Rahul bhai! 🙏 Sharma Kirana Store mein aapka swagat hai.
-Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div class="msg-meta">Kirana Agent</div></div>
-      </div>
+      <div class="chat-messages" id="chatMessages" role="log" aria-label="Conversation"></div>
+      <p class="chat-status" id="chatStatus" role="status"></p>
 
       <form class="chat-input" onsubmit="event.preventDefault(); sendMessage();">
-        <input id="msgInput" type="text" placeholder="Type Hinglish order... e.g. 2 Maggi, ek doodh..." autocomplete="off" />
-        <button type="submit" class="btn-primary">Send</button>
+        <input id="msgInput" type="text" aria-label="Message" placeholder="Type your order…" autocomplete="off" />
+        <button id="sendButton" type="submit" class="btn-primary">Send</button>
       </form>
-    </div>
+    </section>
+  </main>
 
-    <!-- Right: Live MCP Dashboard -->
+  <dialog id="storeTools" aria-labelledby="storeToolsTitle">
     <div class="dash-col">
+      <div class="dialog-header">
+        <h2 id="storeToolsTitle">Store tools</h2>
+        <button class="btn-reset" onclick="resetDemo()">Reset demo</button>
+        <button onclick="storeTools.close()">Close</button>
+      </div>
       <div class="tabs">
         <button class="tab active" onclick="switchTab('trace', this)">MCP Tool Trace <span class="badge" id="traceCount">0</span></button>
         <button class="tab" onclick="switchTab('inventory', this)">Inventory <span class="badge danger" id="lowCount">0</span></button>
@@ -302,7 +307,7 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
       </div>
       <div class="tab-content" id="tabContent"></div>
     </div>
-  </div>
+  </dialog>
 
   <script>
     let currentTab = 'trace';
@@ -338,22 +343,29 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
       meta.textContent = role === 'user' ? 'Customer' : 'Kirana Agent';
       div.appendChild(meta);
       box.appendChild(div);
+      conversations.set(customerSelect.value, Array.from(box.children));
       box.scrollTop = box.scrollHeight;
       return div;
     }
 
     function sendQuick(text) {
-      document.getElementById('msgInput').value = text;
-      sendMessage();
+      const input = document.getElementById('msgInput');
+      input.value = text;
+      input.focus();
     }
 
     async function sendMessage() {
       if (resetInProgress || activeActions) return;
       const input = document.getElementById('msgInput');
       const text = input.value.trim();
-      if (!text) return;
+      if (!text || sending) return;
+      sending = true;
+      const status = document.getElementById('chatStatus');
+      const controls = document.querySelectorAll('#sendButton, #customerSelect, .chip, .btn-reset');
+      controls.forEach(control => control.disabled = true);
       input.value = '';
       addChatMessage(text, 'user');
+      status.textContent = 'Waiting for Sharma Kirana…';
 
       setActionBusy(1);
       try {
@@ -460,7 +472,7 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
 
       if (currentTab === 'trace') {
         if (!lastTrace.length) {
-          el.innerHTML = `<div class="card"><div class="card-head">No MCP calls yet</div><p style="font-size:13px;color:var(--muted)">Send a message on the left to watch live MCP tool calls across <code>inventory</code>, <code>billing</code>, <code>customer_memory</code>, and <code>supplier</code>.</p></div>`;
+          el.innerHTML = `<div class="card"><div class="card-head">No MCP calls yet</div><p style="font-size:13px;color:var(--muted)">Send a chat message to see tool calls across <code>inventory</code>, <code>billing</code>, <code>customer_memory</code>, and <code>supplier</code>.</p></div>`;
           return;
         }
         el.innerHTML = lastTrace.map((t, i) => `
@@ -530,17 +542,15 @@ Aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Challenge" above!)<div cl
           <div class="card">
             <div class="card-head">
               <span>📦 ${d.draft_id} • ${d.supplier_name} (${d.supplier_phone})</span>
-              ${d.status === 'sent'
-                ? '<span class="badge ok">SENT</span>'
-                : `<button class="btn-primary" onclick="markSent('${d.draft_id}')">Send WhatsApp</button>`}
+              <button class="btn-primary" onclick="saveDraft('${d.draft_id}')">Save Draft</button>
             </div>
-            <div class="mono">${d.message_text}</div>
+            <textarea id="draft-text-${d.draft_id}" rows="5" style="width:100%;background:#0b1322;color:#cbd5e1;border:1px solid var(--border);border-radius:6px;padding:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;margin-top:6px;">${d.message_text}</textarea>
           </div>
         `).join('');
       }
     }
 
-    refreshState();
+    switchCustomer();
   </script>
 </body>
 </html>

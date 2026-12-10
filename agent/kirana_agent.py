@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import uuid
 from dataclasses import dataclass, field
 import re
 import uuid
@@ -11,8 +13,13 @@ from agent.hinglish_nlu import ParsedIntent, ParsedItem, parse_message
 from agent.mcp_hub import MCPHub
 
 
+def _fmt_paise(paise: int) -> str:
+    rupees, rem = divmod(int(paise), 100)
+    return f"₹{rupees}" if rem == 0 else f"₹{rupees}.{rem:02d}"
+
+
 @dataclass
-class PendingOrder:
+class CartSession:
     customer_id: str
     customer_name: str
     ready_items: list[dict[str, Any]] = field(default_factory=list)
@@ -106,7 +113,35 @@ class KiranaAgent:
         pending = self.pending_orders.get(cust_id)
         has_pending_sub = False
 
-        parsed: ParsedIntent = parse_message(message, has_pending_substitute=has_pending_sub)
+        parsed: ParsedIntent = parse_message(
+            message,
+            has_unresolved=has_unresolved,
+            awaiting_confirmation=awaiting_conf,
+            has_last_checkout=has_last,
+        )
+
+        if parsed.intent == "cancel_cart":
+            self.carts.pop(cust_id, None)
+            return {
+                "reply": f"Theek hai {cust_nick}, cart cancel kar diya hai. Jab chahiye tab naya order bhejiyega!",
+                "mcp_trace": trace,
+                "customer": customer,
+                "cart_cancelled": True,
+            }
+
+        if parsed.intent == "skip_item" and cart and cart.unresolved:
+            skipped = cart.unresolved.pop(0)
+            note = f"Theek hai {cust_nick}, *{skipped['requested_name']}* skip kar diya hai."
+            return await self._advance_cart(customer, cust_nick, cart, trace, prefix_note=note)
+
+        if parsed.intent == "resolve_option" and cart and cart.unresolved:
+            return await self._resolve_option(customer, cust_nick, cart, parsed.raw_text, trace)
+
+        if parsed.intent == "confirm_order":
+            if cart and cart.awaiting_confirmation:
+                return await self._execute_checkout(customer, cust_nick, cart, trace)
+            if has_last:
+                return await self._replay_last_checkout(customer, cust_nick, trace)
 
         if parsed.intent in ("greeting", "suggestions"):
             result = await self.hub.call_tool(
@@ -134,7 +169,7 @@ class KiranaAgent:
                 for p in low_items:
                     tag = "OUT OF STOCK" if p["stock"] == 0 else f"Only {p['stock']} left (threshold {p['low_stock_threshold']})"
                     lines.append(f"• {p['name']} — {tag}")
-                lines.append("\nKya main supplier ko reorder WhatsApp draft kar doon? ('reorder bhejo' boliye)")
+                lines.append("\nShopkeeper dashboard mein 'Supplier Drafts' tab dekh sakte hain.")
                 reply = "\n".join(lines)
             return {
                 "reply": reply,
@@ -148,7 +183,7 @@ class KiranaAgent:
             low_items = low_res.get("low_stock_products", [])
             if not low_items:
                 return {
-                    "reply": "Abhi koi bhi item low stock mein nahi hai, reorder ki zaroorat nahi hai.",
+                    "reply": "Abhi koi bhi item low stock mein nahi hai, reorder draft ki zaroorat nahi hai.",
                     "mcp_trace": trace,
                     "customer": customer,
                 }
@@ -157,7 +192,7 @@ class KiranaAgent:
                 "draft_reorder_message", {"product_ids": pids}, trace=trace
             )
             drafts = draft_res.get("drafts", [])
-            lines = [f"📦 *{len(drafts)} Supplier Reorder Draft(s) Taiyaar Hain:*"]
+            lines = [f"📦 *{len(drafts)} Supplier Reorder Draft(s) Dashboard mein Taiyaar Hain (Review ke liye):*"]
             for d in drafts:
                 lines.append(f"\n*To: {d['supplier_name']} ({d['phone']})*\n{d['message_text']}")
             return {
@@ -178,7 +213,7 @@ class KiranaAgent:
             else:
                 lines = [f"🧠 *{cust_nick} ke Pichle Orders:*"]
                 for p in purchases:
-                    lines.append(f"• {p['product_name']} × {p['quantity']} (₹{p['unit_price']:.0f})")
+                    lines.append(f"• {p['product_name']} × {p['quantity']} ({_fmt_paise(p['unit_price_paise'])})")
                 reply = "\n".join(lines)
             return {"reply": reply, "mcp_trace": trace, "customer": customer}
 
@@ -203,16 +238,15 @@ class KiranaAgent:
         trace: list[dict[str, Any]],
     ) -> dict[str, Any]:
         cust_id = customer["id"]
-        ready_items: list[dict[str, Any]] = []
-        missing_items: list[dict[str, Any]] = []
-        recalled_notes: list[str] = []
+        cart = CartSession(customer_id=cust_id, customer_name=customer["name"])
         unmatched_queries: list[str] = []
+        invalid_qty_notes: list[str] = []
 
         for item_index, item in enumerate(parsed_items):
             product_id: str | None = item.product_id
             product_name: str = item.query
 
-            # Resolve memory references via Customer Memory MCP
+            # Memory reference resolution
             if item.is_memory_ref:
                 mem_res = await self.hub.call_tool(
                     "recall_last_item",
@@ -231,24 +265,63 @@ class KiranaAgent:
                     recalled = mem_res["recalled_item"]
                     product_id = recalled["product_id"]
                     product_name = recalled["product_name"]
-                    recalled_notes.append(
+                    cart.recalled_notes.append(
                         f"🧠 Yaad aaya! Pichli baar aapne *{product_name}* liya tha."
                     )
+                else:
+                    # Unclear purchase reference -> ask customer
+                    search_res = await self.hub.call_tool(
+                        "search_product", {"query": item.query}, trace=trace
+                    )
+                    opts = [m for m in search_res.get("matches", []) if m["stock"] >= item.quantity]
+                    if opts:
+                        cart.unresolved.append(
+                            {
+                                "kind": "unclear_ref",
+                                "requested_name": item.raw,
+                                "product_id": None,
+                                "qty": item.quantity,
+                                "options": opts,
+                                "reason": f"'{item.raw}' aapki history mein nahi mila. Inmein se kaunsa chahiye?",
+                            }
+                        )
+                    else:
+                        unmatched_queries.append(item.raw)
+                    continue
 
-            # Otherwise search inventory via Inventory MCP
+            # Inventory search
             if not product_id:
                 search_res = await self.hub.call_tool(
                     "search_product", {"query": item.query}, trace=trace
                 )
                 matches = search_res.get("matches", [])
-                if matches:
-                    best = matches[0]
-                    product_id = best["id"]
-                    product_name = best["name"]
+                if not matches:
+                    unmatched_queries.append(item.raw)
+                    continue
 
-            if not product_id:
-                unmatched_queries.append(item.raw)
-                continue
+                if search_res.get("ambiguous"):
+                    in_stock_opts = [m for m in matches if m["stock"] >= item.quantity]
+                    if len(in_stock_opts) > 1:
+                        cart.unresolved.append(
+                            {
+                                "kind": "ambiguous",
+                                "requested_name": item.raw,
+                                "product_id": None,
+                                "qty": item.quantity,
+                                "options": in_stock_opts,
+                                "reason": f"'{item.query}' mein kai options hain. Kaunsa wala pack karun?",
+                            }
+                        )
+                        continue
+                    elif len(in_stock_opts) == 1:
+                        product_id = in_stock_opts[0]["id"]
+                        product_name = in_stock_opts[0]["name"]
+                    else:
+                        product_id = matches[0]["id"]
+                        product_name = matches[0]["name"]
+                else:
+                    product_id = matches[0]["id"]
+                    product_name = matches[0]["name"]
 
             avail = await self.hub.call_tool(
                 "check_availability",
@@ -257,30 +330,47 @@ class KiranaAgent:
             )
 
             if avail.get("available"):
-                ready_items.append(
+                cart.ready_items.append(
                     {
                         "product_id": product_id,
                         "name": avail["name"],
                         "qty": item.quantity,
                         "unit": avail["unit"],
+                        "unit_price_paise": avail["price_paise"],
                         "unit_price": avail["price"],
                     }
                 )
             else:
+                if avail.get("out_of_stock"):
+                    cart.out_of_stock_ids.append(product_id)
                 subs_res = await self.hub.call_tool(
                     "suggest_alternatives", {"product_id": product_id, "quantity": item.quantity}, trace=trace
                 )
-                missing_items.append(
+                stock_now = avail.get("current_stock", 0)
+                reason = (
+                    f"*{avail.get('name', product_name)}* abhi *out of stock* hai (0 bacha hai)."
+                    if stock_now == 0
+                    else f"*{avail.get('name', product_name)}* ke sirf {stock_now} {avail.get('unit', 'unit')} bache hain (aapne {item.quantity} maange)."
+                )
+                cart.unresolved.append(
                     {
+                        "kind": "substitute",
                         "requested_name": avail.get("name", product_name),
                         "product_id": product_id,
                         "qty": item.quantity,
-                        "current_stock": avail.get("current_stock", 0),
-                        "alternatives": subs_res.get("alternatives", []),
+                        "options": subs_res.get("alternatives", []),
+                        "reason": reason,
                     }
                 )
 
-        if not ready_items and not missing_items:
+        if invalid_qty_notes and not cart.ready_items and not cart.unresolved:
+            return {
+                "reply": f"{cust_nick}, " + " ".join(invalid_qty_notes),
+                "mcp_trace": trace,
+                "customer": customer,
+            }
+
+        if not cart.ready_items and not cart.unresolved:
             return {
                 "reply": (
                     f"{cust_nick}, inmein se koi item store catalog mein nahi mila: "

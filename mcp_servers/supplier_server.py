@@ -1,4 +1,4 @@
-"""MCP Server 4: Supplier Communication & Reorder Drafting for Kirana Store."""
+"""MCP Server 4: Supplier Reorder Drafts for Kirana Store (review/edit only in MVP)."""
 
 from __future__ import annotations
 
@@ -39,100 +39,128 @@ def draft_reorder_message(
     product_ids: list[str],
     quantities: dict[str, int] | None = None,
 ) -> dict:
-    """Draft WhatsApp/SMS reorder messages grouped by supplier for low-stock or out-of-stock products."""
+    """Prepare editable reorder drafts grouped by supplier for low-stock or out-of-stock products."""
     init_db()
     conn = get_connection()
+    conn.execute("BEGIN IMMEDIATE")
     quantities = quantities or {}
 
-    by_supplier: dict[str, dict] = {}
-    for pid in product_ids:
-        row = conn.execute(
-            """SELECT p.*, s.id AS sup_id, s.name AS sup_name, s.contact_person, s.phone, s.delivery_eta
-            FROM products p JOIN suppliers s ON p.supplier_id = s.id
-            WHERE p.id = ?""",
-            (pid,),
-        ).fetchone()
-        if not row:
-            continue
-        r = row_to_dict(row)
-        sup_id = r["sup_id"]
-        if sup_id not in by_supplier:
-            by_supplier[sup_id] = {
-                "supplier_id": sup_id,
-                "supplier_name": r["sup_name"],
-                "contact_person": r["contact_person"],
-                "phone": r["phone"],
-                "delivery_eta": r["delivery_eta"],
-                "items": [],
-            }
+    try:
+        by_supplier: dict[str, dict] = {}
+        for pid in product_ids:
+            row = conn.execute(
+                """SELECT p.*, s.id AS sup_id, s.name AS sup_name, s.contact_person, s.phone, s.delivery_eta
+                FROM products p JOIN suppliers s ON p.supplier_id = s.id
+                WHERE p.id = ?""",
+                (pid,),
+            ).fetchone()
+            if not row:
+                continue
+            r = row_to_dict(row)
+            sup_id = r["sup_id"]
+            if sup_id not in by_supplier:
+                by_supplier[sup_id] = {
+                    "supplier_id": sup_id,
+                    "supplier_name": r["sup_name"],
+                    "contact_person": r["contact_person"],
+                    "phone": r["phone"],
+                    "delivery_eta": r["delivery_eta"],
+                    "items": [],
+                }
 
-        reorder_qty = int(
-            quantities.get(pid)
-            or max(12, r["low_stock_threshold"] * 3 - r["stock"])
-        )
-        by_supplier[sup_id]["items"].append(
-            {
-                "product_id": pid,
-                "name": r["name"],
-                "unit": r["unit"],
-                "current_stock": r["stock"],
-                "reorder_qty": reorder_qty,
-            }
-        )
+            reorder_qty = int(
+                quantities.get(pid)
+                or max(12, r["low_stock_threshold"] * 3 - r["stock"])
+            )
+            by_supplier[sup_id]["items"].append(
+                {
+                    "product_id": pid,
+                    "name": r["name"],
+                    "unit": r["unit"],
+                    "current_stock": r["stock"],
+                    "reorder_qty": reorder_qty,
+                }
+            )
 
-    drafts = []
-    existing_count = conn.execute("SELECT COUNT(*) FROM supplier_drafts").fetchone()[0]
+        drafts = []
+        existing_count = conn.execute("SELECT COUNT(*) FROM supplier_drafts").fetchone()[0]
+        now = datetime.now().isoformat()
+
+        for idx, sup in enumerate(by_supplier.values(), start=1):
+            first_name = sup["contact_person"].split()[0]
+            item_lines = "\n".join(
+                f"- {it['name']}: {it['reorder_qty']} {it['unit']}s (stock left: {it['current_stock']})"
+                for it in sup["items"]
+            )
+            msg = (
+                f"Namaste {first_name} ji,\n"
+                f"Sharma Kirana Store se reorder list:\n"
+                f"{item_lines}\n"
+                f"Please {sup['delivery_eta']} tak bhej dijiye. Dhanyavaad!"
+            )
+            draft_id = f"DRAFT-{101 + existing_count + idx}"
+            conn.execute(
+                """INSERT INTO supplier_drafts
+                (id, supplier_id, supplier_name, supplier_phone, items_json, message_text, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    draft_id,
+                    sup["supplier_id"],
+                    sup["supplier_name"],
+                    sup["phone"],
+                    json.dumps(sup["items"]),
+                    msg,
+                    "draft",
+                    now,
+                    now,
+                ),
+            )
+            drafts.append(
+                {
+                    "draft_id": draft_id,
+                    "supplier_name": sup["supplier_name"],
+                    "contact_person": sup["contact_person"],
+                    "phone": sup["phone"],
+                    "delivery_eta": sup["delivery_eta"],
+                    "items": sup["items"],
+                    "message_text": msg,
+                    "status": "draft",
+                    "updated_at": now,
+                }
+            )
+
+        conn.execute("COMMIT")
+        conn.close()
+        return {"drafts_created": len(drafts), "drafts": drafts}
+    except Exception as exc:
+        conn.execute("ROLLBACK")
+        conn.close()
+        return {"drafts_created": 0, "error": str(exc)}
+
+
+@mcp.tool()
+def update_reorder_draft(draft_id: str, message_text: str) -> dict:
+    """Update the message text of an editable supplier reorder draft."""
+    init_db()
     now = datetime.now().isoformat()
-
-    for idx, sup in enumerate(by_supplier.values(), start=1):
-        first_name = sup["contact_person"].split()[0]
-        item_lines = "\n".join(
-            f"- {it['name']}: {it['reorder_qty']} {it['unit']}s (stock left: {it['current_stock']})"
-            for it in sup["items"]
-        )
-        msg = (
-            f"Namaste {first_name} ji,\n"
-            f"Sharma Kirana Store se order bhej raha hoon:\n"
-            f"{item_lines}\n"
-            f"Please aaj {sup['delivery_eta']} tak bhej dijiye. Dhanyavaad!"
-        )
-        draft_id = f"DRAFT-{101 + existing_count + idx}"
-        conn.execute(
-            """INSERT INTO supplier_drafts
-            (id, supplier_id, supplier_name, supplier_phone, items_json, message_text, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                draft_id,
-                sup["supplier_id"],
-                sup["supplier_name"],
-                sup["phone"],
-                json.dumps(sup["items"]),
-                msg,
-                "draft",
-                now,
-            ),
-        )
-        drafts.append(
-            {
-                "draft_id": draft_id,
-                "supplier_name": sup["supplier_name"],
-                "contact_person": sup["contact_person"],
-                "phone": sup["phone"],
-                "delivery_eta": sup["delivery_eta"],
-                "items": sup["items"],
-                "message_text": msg,
-                "status": "draft",
-            }
-        )
-
-    conn.commit()
+    conn = get_connection()
+    conn.execute("BEGIN IMMEDIATE")
+    cur = conn.execute(
+        "UPDATE supplier_drafts SET message_text = ?, updated_at = ? WHERE id = ?",
+        (message_text.strip(), now, draft_id),
+    )
+    updated = cur.rowcount > 0
+    row = conn.execute("SELECT * FROM supplier_drafts WHERE id = ?", (draft_id,)).fetchone()
+    conn.execute("COMMIT")
     conn.close()
-    return {"drafts_created": len(drafts), "drafts": drafts}
+    if not updated or not row:
+        return {"success": False, "error": f"Draft '{draft_id}' not found"}
+    return {"success": True, "draft": row_to_dict(row)}
 
 
 @mcp.tool()
 def list_reorder_drafts(status: str | None = None) -> dict:
-    """List supplier reorder message drafts."""
+    """List supplier reorder drafts for shopkeeper review."""
     init_db()
     conn = get_connection()
     if status:
@@ -144,18 +172,6 @@ def list_reorder_drafts(status: str | None = None) -> dict:
         rows = conn.execute("SELECT * FROM supplier_drafts ORDER BY created_at DESC").fetchall()
     conn.close()
     return {"drafts": [row_to_dict(r) for r in rows]}
-
-
-@mcp.tool()
-def mark_draft_sent(draft_id: str) -> dict:
-    """Mark a supplier reorder draft as sent."""
-    init_db()
-    conn = get_connection()
-    cur = conn.execute("UPDATE supplier_drafts SET status = 'sent' WHERE id = ?", (draft_id,))
-    conn.commit()
-    updated = cur.rowcount > 0
-    conn.close()
-    return {"success": updated, "draft_id": draft_id, "status": "sent" if updated else "not_found"}
 
 
 if __name__ == "__main__":

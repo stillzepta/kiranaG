@@ -1,4 +1,4 @@
-"""MCP Server 2: Billing & Receipts for Kirana Store."""
+"""MCP Server 2: Billing & Atomic Checkout Transaction for Kirana Store."""
 
 from __future__ import annotations
 
@@ -12,117 +12,119 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from mcp.server.mcpserver import MCPServer
-from db.store_db import get_connection, init_db, row_to_dict
+from db.store_db import format_paise, get_connection, init_db, row_to_dict
 
 mcp = MCPServer("kirana-billing")
 
 
-def _compute_lines(items: list[dict], conn) -> tuple[list[dict], float]:
-    lines = []
-    subtotal = 0.0
-    for item in items:
-        pid = item.get("product_id")
-        qty = int(item.get("quantity") or item.get("qty") or 1)
-        row = conn.execute("SELECT id, name, price, unit FROM products WHERE id = ?", (pid,)).fetchone()
-        if row:
-            unit_price = float(item.get("unit_price", row["price"]))
-            name = item.get("name", row["name"])
-            unit = row["unit"]
-        else:
-            unit_price = float(item.get("unit_price", 0.0))
-            name = item.get("name", pid or "Item")
-            unit = item.get("unit", "unit")
+def _aggregate_items(raw_items: list[dict]) -> tuple[list[dict] | None, str | None]:
+    """Aggregate duplicate product_ids and reject invalid quantities."""
+    if not raw_items:
+        return None, "Cart is empty"
 
-        line_total = round(unit_price * qty, 2)
-        subtotal += line_total
-        lines.append(
-            {
-                "product_id": pid,
-                "name": name,
-                "qty": qty,
-                "unit": unit,
-                "unit_price": unit_price,
-                "line_total": line_total,
-            }
-        )
-    return lines, round(subtotal, 2)
+    aggregated: dict[str, int] = {}
+    order_keys: list[str] = []
+    for entry in raw_items:
+        pid = entry.get("product_id")
+        if not pid or not isinstance(pid, str):
+            return None, "Each item must specify a valid product_id"
+        raw_qty = entry.get("quantity", entry.get("qty"))
+        if isinstance(raw_qty, bool) or not isinstance(raw_qty, int) or raw_qty <= 0:
+            return None, f"Invalid quantity for {pid}: {raw_qty}. Must be a positive integer."
+        if pid not in aggregated:
+            aggregated[pid] = 0
+            order_keys.append(pid)
+        aggregated[pid] += raw_qty
+
+    return [{"product_id": pid, "qty": aggregated[pid]} for pid in order_keys], None
 
 
-@mcp.tool()
-def calculate_bill(items: list[dict], discount: float = 0.0) -> dict:
-    """Calculate itemized bill totals without persisting a bill. Each item needs product_id and quantity."""
-    init_db()
-    conn = get_connection()
-    lines, subtotal = _compute_lines(items, conn)
-    conn.close()
-    total = round(max(0.0, subtotal - discount), 2)
-    return {
-        "items": lines,
-        "subtotal": subtotal,
-        "discount": discount,
-        "total": total,
-    }
-
-
-@mcp.tool()
-def generate_bill(
-    customer_id: str,
-    items: list[dict],
-    payment_mode: str = "UPI/Cash",
-    discount: float = 0.0,
-) -> dict:
-    """Generate and save an itemized kirana bill, returning structured totals and a WhatsApp-ready receipt."""
-    init_db()
-    conn = get_connection()
-    lines, subtotal = _compute_lines(items, conn)
-    total = round(max(0.0, subtotal - discount), 2)
-
-    count = conn.execute("SELECT COUNT(*) FROM bills").fetchone()[0]
-    bill_id = f"BILL-{1001 + count}"
-    created_at = datetime.now().isoformat()
-
-    cust = conn.execute("SELECT name, phone FROM customers WHERE id = ?", (customer_id,)).fetchone()
-    cust_name = cust["name"] if cust else customer_id
-
-    conn.execute(
-        """INSERT INTO bills (id, customer_id, items_json, subtotal, discount, total, payment_mode, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (
-            bill_id,
-            customer_id,
-            json.dumps(lines),
-            subtotal,
-            discount,
-            total,
-            payment_mode,
-            "confirmed",
-            created_at,
-        ),
-    )
-    conn.commit()
-    conn.close()
-
+def _build_receipt(
+    bill_id: str,
+    cust_name: str,
+    lines: list[dict],
+    subtotal_paise: int,
+    discount_paise: int,
+    total_paise: int,
+    payment_mode: str,
+) -> str:
     receipt_lines = [f"🧾 *Sharma Kirana Store — {bill_id}*", f"Customer: {cust_name}", ""]
     for idx, line in enumerate(lines, start=1):
         receipt_lines.append(
-            f"{idx}. {line['name']} × {line['qty']} = ₹{line['line_total']:.0f}"
+            f"{idx}. {line['name']} × {line['qty']} = {format_paise(line['line_total_paise'])}"
         )
     receipt_lines.append("")
-    if discount > 0:
-        receipt_lines.append(f"Subtotal: ₹{subtotal:.0f} | Discount: -₹{discount:.0f}")
-    receipt_lines.append(f"*Total: ₹{total:.0f}* ({payment_mode})")
+    if discount_paise > 0:
+        receipt_lines.append(
+            f"Subtotal: {format_paise(subtotal_paise)} | Discount: -{format_paise(discount_paise)}"
+        )
+    receipt_lines.append(f"*Total: {format_paise(total_paise)}* ({payment_mode})")
+    return "\n".join(receipt_lines)
 
+
+@mcp.tool()
+def calculate_bill(items: list[dict], discount_paise: int = 0) -> dict:
+    """Calculate itemized quote from catalog prices in integer paise (aggregates duplicates, validates qty)."""
+    init_db()
+    agg, err = _aggregate_items(items)
+    if err:
+        return {"valid": False, "error": err}
+
+    if discount_paise < 0:
+        return {"valid": False, "error": "Discount cannot be negative"}
+
+    conn = get_connection()
+    lines = []
+    subtotal_paise = 0
+
+    for entry in agg:
+        pid = entry["product_id"]
+        qty = entry["qty"]
+        row = conn.execute(
+            "SELECT id, name, unit, price_paise, stock FROM products WHERE id = ?",
+            (pid,),
+        ).fetchone()
+        if not row:
+            conn.close()
+            return {"valid": False, "error": f"Product '{pid}' not found in catalog"}
+        if row["stock"] < qty:
+            conn.close()
+            return {
+                "valid": False,
+                "error_code": "insufficient_stock",
+                "error": f"Insufficient stock for {row['name']}: requested {qty}, available {row['stock']}",
+                "product_id": pid,
+                "available_stock": row["stock"],
+            }
+
+        unit_paise = int(row["price_paise"])
+        line_paise = unit_paise * qty
+        subtotal_paise += line_paise
+        lines.append(
+            {
+                "product_id": pid,
+                "name": row["name"],
+                "qty": qty,
+                "unit": row["unit"],
+                "unit_price_paise": unit_paise,
+                "line_total_paise": line_paise,
+                "unit_price": round(unit_paise / 100.0, 2),
+                "line_total": round(line_paise / 100.0, 2),
+            }
+        )
+
+    conn.close()
+    total_paise = max(0, subtotal_paise - int(discount_paise))
     return {
-        "bill_id": bill_id,
-        "customer_id": customer_id,
-        "customer_name": cust_name,
+        "valid": True,
         "items": lines,
-        "subtotal": subtotal,
-        "discount": discount,
-        "total": total,
-        "payment_mode": payment_mode,
-        "created_at": created_at,
-        "receipt_text": "\n".join(receipt_lines),
+        "subtotal_paise": subtotal_paise,
+        "discount_paise": int(discount_paise),
+        "total_paise": total_paise,
+        "subtotal": round(subtotal_paise / 100.0, 2),
+        "discount": round(int(discount_paise) / 100.0, 2),
+        "total": round(total_paise / 100.0, 2),
+        "total_formatted": format_paise(total_paise),
     }
 
 

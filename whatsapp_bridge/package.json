@@ -1,0 +1,15 @@
+{
+  "name": "whatsapp_bridge",
+  "version": "1.0.0",
+  "description": "Open-source WhatsApp Web QR bridge for Kirana Store MCP Agent",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.2.0",
+    "pino": "^9.0.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}

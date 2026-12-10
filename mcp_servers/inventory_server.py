@@ -40,7 +40,6 @@ def search_product(query: str) -> dict:
         elif q in name_l or q in brand_l or q in cat_l:
             score = 60
         else:
-            # token overlap
             q_tokens = set(q.split())
             text_tokens = set((name_l + " " + " ".join(aliases) + " " + cat_l).split())
             overlap = q_tokens & text_tokens
@@ -54,27 +53,41 @@ def search_product(query: str) -> dict:
             matches.append(p)
 
     matches.sort(key=lambda x: (x["match_score"], x["stock"] > 0), reverse=True)
-    return {"query": query, "count": len(matches), "matches": matches[:5]}
+    top_score = matches[0]["match_score"] if matches else 0
+    tied_top = [m for m in matches if m["match_score"] == top_score and top_score < 100]
+    ambiguous = len(tied_top) > 1
+
+    return {
+        "query": query,
+        "count": len(matches),
+        "ambiguous": ambiguous,
+        "matches": matches[:5],
+    }
 
 
 @mcp.tool()
 def check_availability(product_id: str, quantity: int = 1) -> dict:
     """Check if a product is available in the requested quantity."""
     init_db()
+    if not isinstance(quantity, int) or quantity <= 0:
+        return {"found": False, "valid": False, "error": "Quantity must be a positive integer"}
+
     conn = get_connection()
     row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
     conn.close()
     if not row:
-        return {"found": False, "error": f"Product '{product_id}' not found"}
+        return {"found": False, "valid": True, "error": f"Product '{product_id}' not found"}
 
     p = row_to_dict(row)
     stock = p["stock"]
     available = stock >= quantity
     return {
         "found": True,
+        "valid": True,
         "product_id": p["id"],
         "name": p["name"],
         "unit": p["unit"],
+        "price_paise": p["price_paise"],
         "price": p["price"],
         "requested_qty": quantity,
         "current_stock": stock,
@@ -91,37 +104,45 @@ def update_inventory(product_id: str, delta: int) -> dict:
     """Update product stock by delta (negative for sales, positive for restocking)."""
     init_db()
     conn = get_connection()
-    row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-    if not row:
-        conn.close()
-        return {"success": False, "error": f"Product '{product_id}' not found"}
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+        if not row:
+            conn.execute("ROLLBACK")
+            conn.close()
+            return {"success": False, "error": f"Product '{product_id}' not found"}
 
-    p = row_to_dict(row)
-    old_stock = p["stock"]
-    new_stock = old_stock + delta
-    if new_stock < 0:
+        p = row_to_dict(row)
+        old_stock = p["stock"]
+        new_stock = old_stock + delta
+        if new_stock < 0:
+            conn.execute("ROLLBACK")
+            conn.close()
+            return {
+                "success": False,
+                "error": f"Insufficient stock for {p['name']}. Available: {old_stock}, requested deduction: {abs(delta)}",
+                "current_stock": old_stock,
+            }
+
+        conn.execute("UPDATE products SET stock = ? WHERE id = ?", (new_stock, product_id))
+        conn.execute("COMMIT")
         conn.close()
+
+        is_low = new_stock <= p["low_stock_threshold"]
         return {
-            "success": False,
-            "error": f"Insufficient stock for {p['name']}. Available: {old_stock}, requested deduction: {abs(delta)}",
-            "current_stock": old_stock,
+            "success": True,
+            "product_id": product_id,
+            "name": p["name"],
+            "old_stock": old_stock,
+            "new_stock": new_stock,
+            "low_stock_threshold": p["low_stock_threshold"],
+            "is_low_stock": is_low,
+            "out_of_stock": new_stock == 0,
         }
-
-    conn.execute("UPDATE products SET stock = ? WHERE id = ?", (new_stock, product_id))
-    conn.commit()
-    conn.close()
-
-    is_low = new_stock <= p["low_stock_threshold"]
-    return {
-        "success": True,
-        "product_id": product_id,
-        "name": p["name"],
-        "old_stock": old_stock,
-        "new_stock": new_stock,
-        "low_stock_threshold": p["low_stock_threshold"],
-        "is_low_stock": is_low,
-        "out_of_stock": new_stock == 0,
-    }
+    except Exception as exc:
+        conn.execute("ROLLBACK")
+        conn.close()
+        return {"success": False, "error": str(exc)}
 
 
 @mcp.tool()
@@ -141,6 +162,7 @@ def get_low_stock_products() -> dict:
 def suggest_alternatives(product_id: str, quantity: int = 1) -> dict:
     """Suggest in-stock substitute products when a requested item is unavailable."""
     init_db()
+    req_qty = max(1, int(min_quantity))
     conn = get_connection()
     row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
     if not row:
@@ -170,12 +192,19 @@ def suggest_alternatives(product_id: str, quantity: int = 1) -> dict:
     conn.close()
     return {
         "found": True,
-        "unavailable_product": {"id": target["id"], "name": target["name"], "price": target["price"]},
+        "min_quantity": req_qty,
+        "unavailable_product": {
+            "id": target["id"],
+            "name": target["name"],
+            "price_paise": target["price_paise"],
+            "price": target["price"],
+        },
         "alternatives": [
             {
                 "id": a["id"],
                 "name": a["name"],
                 "brand": a["brand"],
+                "price_paise": a["price_paise"],
                 "price": a["price"],
                 "unit": a["unit"],
                 "stock": a["stock"],

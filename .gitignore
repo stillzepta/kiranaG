@@ -5,3 +5,5 @@ __pycache__/
 kirana_store.db
 .DS_Store
 .env
+whatsapp_bridge/node_modules/
+whatsapp_bridge/auth_info/

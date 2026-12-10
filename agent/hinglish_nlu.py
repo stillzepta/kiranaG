@@ -73,7 +73,24 @@ FILLER_PHRASES = (
     "batao",
 )
 
-UNIT_WORDS = ("packet", "packets", "pack", "packs", "kg", "kilo", "litre", "liter", "bottle", "bottles", "loaf", "loaves", "piece", "pieces", "pcs", "x")
+UNIT_WORDS = (
+    "packet",
+    "packets",
+    "pack",
+    "packs",
+    "kg",
+    "kilo",
+    "litre",
+    "liter",
+    "bottle",
+    "bottles",
+    "loaf",
+    "loaves",
+    "piece",
+    "pieces",
+    "pcs",
+    "x",
+)
 
 
 @dataclass
@@ -87,24 +104,40 @@ class ParsedItem:
 
 @dataclass
 class ParsedIntent:
-    intent: str  # order, confirm_substitute, low_stock_check, supplier_reorder, history_check, greeting, unknown
+    intent: str
     items: list[ParsedItem] = field(default_factory=list)
     raw_text: str = ""
-    skip_substitute: bool = False
 
 
-def parse_message(text: str, has_pending_substitute: bool = False) -> ParsedIntent:
+def parse_message(
+    text: str,
+    has_unresolved: bool = False,
+    awaiting_confirmation: bool = False,
+    has_last_checkout: bool = False,
+) -> ParsedIntent:
     raw = text.strip()
     lower = raw.lower()
 
-    # 1. Handle pending substitute confirmation first
-    if has_pending_substitute:
-        if any(w in lower for w in ("cancel", "rehne do", "mat dalo", "nahi chahiye", "skip", "no biscuit")):
-            return ParsedIntent(intent="confirm_substitute", raw_text=raw, skip_substitute=True)
-        # If user says "haan", "ok", "de do", "chalega", or names a biscuit/substitute
+    # 1. Explicit cart cancellation
+    if any(p in lower for p in ("cancel", "poora order rehne", "order cancel", "mat bhejo")):
+        return ParsedIntent(intent="cancel_cart", raw_text=raw)
+
+    # 2. Skip current unresolved item
+    if has_unresolved and any(
+        p in lower for p in ("skip", "chhodo", "chodo", "rehne do", "mat dalo", "nahi chahiye")
+    ):
+        return ParsedIntent(intent="skip_item", raw_text=raw)
+
+    # 3. Resolve pending substitute or ambiguous item
+    if has_unresolved:
+        return ParsedIntent(intent="resolve_option", raw_text=raw)
+
+    # 4. Explicit confirmation when quote is ready (or duplicate confirm replay)
+    if awaiting_confirmation or has_last_checkout:
         if any(
             w in lower
             for w in (
+                "confirm",
                 "haan",
                 "han",
                 "ha",
@@ -112,28 +145,25 @@ def parse_message(text: str, has_pending_substitute: bool = False) -> ParsedInte
                 "okay",
                 "theek",
                 "thik",
-                "chalega",
-                "de do",
-                "dedo",
+                "pack kar",
                 "pack",
                 "yes",
-                "mom",
-                "parle",
-                "marie",
-                "yippee",
-                "mother dairy",
+                "done",
+                "bhej do",
             )
         ):
-            return ParsedIntent(intent="confirm_substitute", raw_text=raw)
+            return ParsedIntent(intent="confirm_order", raw_text=raw)
+        if awaiting_confirmation and "rehne do" in lower:
+            return ParsedIntent(intent="cancel_cart", raw_text=raw)
 
-    # 2. Storekeeper / Owner intents
+    # 5. Storekeeper / Owner intents
     if any(p in lower for p in ("low stock", "kya kam hai", "stock alert", "khatam ho", "inventory check")):
         return ParsedIntent(intent="low_stock_check", raw_text=raw)
 
     if any(p in lower for p in ("reorder", "supplier ko", "mangwa", "order bhej")):
         return ParsedIntent(intent="supplier_reorder", raw_text=raw)
 
-    # 3. Greeting only
+    # 6. Greeting only
     cleaned_for_greet = re.sub(r"[^a-z\s]", "", lower).strip()
     if cleaned_for_greet in ("hi", "hello", "namaste", "hey", "bhaiya", "namaste bhaiya", "hi bhaiya"):
         return ParsedIntent(intent="greeting", raw_text=raw)
@@ -147,7 +177,7 @@ def parse_message(text: str, has_pending_substitute: bool = False) -> ParsedInte
     ):
         return ParsedIntent(intent="history_check", raw_text=raw)
 
-    # 5. Parse casual Hinglish order
+    # 8. Parse casual Hinglish order
     items = extract_order_items(raw)
     if items:
         return ParsedIntent(intent="order", items=items, raw_text=raw)
@@ -156,7 +186,6 @@ def parse_message(text: str, has_pending_substitute: bool = False) -> ParsedInte
 
 
 def extract_order_items(text: str) -> list[ParsedItem]:
-    # Normalize separators
     norm = re.sub(r"[.!?;]+", ",", text.strip())
     norm = re.sub(r"\s+(?:aur|and|&|\+)\s+", ",", norm, flags=re.IGNORECASE)
     chunks = [c.strip() for c in norm.split(",") if c.strip()]
@@ -172,7 +201,6 @@ def extract_order_items(text: str) -> list[ParsedItem]:
 def _parse_chunk(chunk: str) -> ParsedItem | None:
     lower = chunk.lower().strip()
 
-    # Strip leading greetings/fillers
     for filler in sorted(FILLER_PHRASES, key=len, reverse=True):
         lower = re.sub(rf"\b{re.escape(filler)}\b", " ", lower)
     lower = re.sub(r"\s+", " ", lower).strip()
@@ -182,11 +210,10 @@ def _parse_chunk(chunk: str) -> ParsedItem | None:
 
     is_memory_ref = any(m in lower for m in MEMORY_MARKERS)
 
-    # Extract quantity
     qty = 1
-    digit_match = re.match(r"^(\d+)\s*(?:x\b)?\s*(.*)$", lower)
+    digit_match = re.match(r"^(-?\d+)\s*(?:x\b)?\s*(.*)$", lower)
     if digit_match:
-        qty = max(1, int(digit_match.group(1)))
+        qty = int(digit_match.group(1))
         lower = digit_match.group(2).strip()
     else:
         tokens = lower.split()
@@ -194,13 +221,11 @@ def _parse_chunk(chunk: str) -> ParsedItem | None:
             qty = HINGLISH_NUMBERS[tokens[0]]
             lower = " ".join(tokens[1:]).strip()
 
-    # Strip leading unit words (e.g. "2 packet maggi" -> "maggi")
     tokens = lower.split()
     while tokens and tokens[0] in UNIT_WORDS:
         tokens.pop(0)
     query = " ".join(tokens).strip()
 
-    # If it's a memory ref like "woh wala biscuit jo pichli baar liya tha", extract core hint
     if is_memory_ref:
         # Keep the meaningful noun if present (e.g., biscuit, doodh, chai)
         for noun in ("biscuit", "biskut", "cookies", "doodh", "milk", "maggi", "noodles", "chai", "tea", "atta", "butter"):

@@ -5,17 +5,30 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import parse_qs
+from xml.sax.saxutils import escape as xml_escape
 
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+import httpx
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from agent.kirana_agent import KiranaAgent
 from agent.mcp_hub import MCPHub
 from db.store_db import init_db
+from whatsapp import whatsapp_router
 
 ROOT_DIR = Path(__file__).resolve().parent
 WEB_INDEX = ROOT_DIR / "web" / "index.html"
+
+# Load .env if present (without external dependencies)
+_env_file = ROOT_DIR / ".env"
+if _env_file.exists():
+    for _line in _env_file.read_text(encoding="utf-8").splitlines():
+        _line = _line.strip()
+        if _line and not _line.startswith("#") and "=" in _line:
+            _k, _v = _line.split("=", 1)
+            os.environ.setdefault(_k.strip(), _v.strip())
 
 hub = MCPHub()
 agent = KiranaAgent(hub)
@@ -33,12 +46,29 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Kirana Store MCP Agent", lifespan=lifespan)
+app.include_router(whatsapp_router(agent))
 
 
 class ChatRequest(BaseModel):
     customer: str = "9876543210"
     message: str
     quote_id: str | None = None
+
+
+class DraftUpdateRequest(BaseModel):
+    message_text: str
+
+
+@app.get("/health")
+async def health() -> dict:
+    return {
+        "status": "ok",
+        "mcp_connected": hub.connected,
+        "mcp_servers": list(hub.sessions.keys()),
+        "mcp_tools_count": len(hub.tools_metadata),
+        "twilio_configured": bool(os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN")),
+        "demo_customer": os.environ.get("DEMO_CUSTOMER", ""),
+    }
 
 
 @app.get("/", response_class=HTMLResponse)
