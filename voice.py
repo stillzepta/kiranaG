@@ -125,7 +125,7 @@ def voice_router(agent, lock: asyncio.Lock, ensure_ready=None, on_turn=None) -> 
         if call.customer != customer_for(data["From"]):
             raise HTTPException(403, "Caller mismatch")
         if "incoming" not in call.responses:
-            call.responses["incoming"] = prompt(call, "Namaste! Apna Kirana mein swagat hai. Item aur quantity bataiye.")
+            call.responses["incoming"] = prompt(call, "Namaste! Local Kirana Store mein swagat hai. Item aur quantity bataiye.")
         return call.responses["incoming"]
 
     async def _notify_turn(customer, transcript, result):

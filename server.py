@@ -663,7 +663,7 @@ async def voice_incoming() -> Response:
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<Response>'
         '<Gather input="speech" language="en-IN" speechTimeout="auto" action="/webhook/voice/gather" method="POST">'
-        '<Say language="en-IN">Namaste! Sharma Kirana Store mein aapka swagat hai. Bataiye aaj kya pack karna hai?</Say>'
+        '<Say language="en-IN">Namaste! Local Kirana Store mein aapka swagat hai. Bataiye aaj kya pack karna hai?</Say>'
         '</Gather>'
         '<Say language="en-IN">Koi awaaz nahi aayi. Phir se call kijiye. Dhanyavaad.</Say>'
         '</Response>'

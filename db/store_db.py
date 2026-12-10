@@ -1,4 +1,4 @@
-"""SQLite database schema and seed data for Sharma Kirana Store (integer paise pricing)."""
+"""SQLite database schema and seed data for Local Kirana Store (integer paise pricing)."""
 
 from __future__ import annotations
 
@@ -730,7 +730,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             9600,
             "UPI",
             "paid",
-            "🧾 *Sharma Kirana Store — BILL-1001*\nCustomer: Rahul Sharma\n\n1. Maggi 2-Minute Masala Noodles (70g) × 4 = ₹56\n2. Britannia Good Day Butter Biscuit (75g) × 2 = ₹40\n\n*Total: ₹96* (UPI)",
+            "🧾 *Local Kirana Store — BILL-1001*\nCustomer: Rahul Sharma\n\n1. Maggi 2-Minute Masala Noodles (70g) × 4 = ₹56\n2. Britannia Good Day Butter Biscuit (75g) × 2 = ₹40\n\n*Total: ₹96* (UPI)",
             (now - timedelta(days=4)).isoformat(),
         )
     if "subtotal" in {r["name"] for r in cur.execute("PRAGMA table_info(bills)").fetchall()}:

@@ -1,6 +1,6 @@
 # Apna Kirana AI — MCP-Powered Kirana Store Agent
 
-A browser chatbot and shopkeeper dashboard for a neighbourhood Indian kirana store. Customers can order in Hinglish, choose substitutes, and review their bills. Shopkeepers can check inventory, see new orders and payment status, and prepare supplier reorders.
+A browser chatbot and shopkeeper dashboard for a neighbourhood Indian kirana store. The demo store is named Local Kirana Store. Customers can order in Hinglish, choose substitutes, and review their bills. Shopkeepers can check inventory, see new orders and payment status, and prepare supplier reorders.
 
 The browser chatbot is the MVP ordering channel. WhatsApp is outside the MVP. Phone ordering is available through the optional Twilio Voice adapter.
 
