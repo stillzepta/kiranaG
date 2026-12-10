@@ -20,7 +20,6 @@ An AI agent for neighbourhood Indian kirana stores that understands casual **Hin
 cd /Users/dhairya/Desktop/kirana-store-agent
 .venv/bin/python run_demo.py
 ```
-Open `http://127.0.0.1:8000` in your browser.
 
 ### 2. Run the Terminal CLI Chat
 ```bash
