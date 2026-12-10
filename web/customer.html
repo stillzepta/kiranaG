@@ -3,36 +3,64 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sharma Kirana Store — Shop &amp; Chat</title>
+  <title>KiranaG — Smart Neighbourhood Store</title>
   <style>
     :root {
-      --bg: #0b141a;
-      --panel: #111b21;
-      --panel-2: #202c33;
-      --border: #2a3942;
-      --text: #e9edef;
-      --muted: #8696a0;
-      --wa-teal: #00a884;
-      --wa-sent: #005c4b;
-      --wa-recv: #202c33;
-      --accent: #25d366;
-      --warn: #f59e0b;
+      --bg-deep: #090f2e;
+      --bg-mid: #162670;
+      --bg-glow: #3b5bfe;
+      --glass: rgba(255, 255, 255, 0.085);
+      --glass-strong: rgba(255, 255, 255, 0.14);
+      --glass-border: rgba(255, 255, 255, 0.18);
+      --text: #f8fafc;
+      --muted: #c7d2fe;
+      --accent: #60a5fa;
+      --mint: #34d399;
+      --warn: #fbbf24;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       color: var(--text);
+      min-height: 100vh;
       height: 100vh;
+      overflow: hidden;
       display: flex;
       flex-direction: column;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(79, 110, 255, 0.62) 0%, rgba(34, 56, 168, 0.55) 28%, rgba(12, 20, 66, 0.92) 64%, #070c26 100%),
+        #070c26;
+      position: relative;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        radial-gradient(1px 1px at 12% 18%, rgba(255,255,255,0.45) 50%, transparent 100%),
+        radial-gradient(1px 1px at 28% 72%, rgba(255,255,255,0.35) 50%, transparent 100%),
+        radial-gradient(1.5px 1.5px at 78% 22%, rgba(255,255,255,0.4) 50%, transparent 100%),
+        radial-gradient(1px 1px at 88% 64%, rgba(255,255,255,0.35) 50%, transparent 100%),
+        radial-gradient(1px 1px at 45% 12%, rgba(255,255,255,0.3) 50%, transparent 100%);
+      opacity: 0.7;
     }
 
-    /* Login Overlay */
+    .glass {
+      background: var(--glass);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 20px 50px rgba(4, 9, 36, 0.42);
+    }
+
+    /* Login & QR Overlays */
     .login-overlay {
       position: fixed;
       inset: 0;
-      background: rgba(11, 20, 26, 0.96);
+      background: rgba(7, 12, 38, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -43,310 +71,373 @@
     .login-card {
       width: 100%;
       max-width: 400px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 28px 24px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+      border-radius: 28px;
+      padding: 32px 26px;
+      background: linear-gradient(160deg, rgba(255,255,255,0.14), rgba(255,255,255,0.06));
+      border: 1px solid rgba(255,255,255,0.22);
+      box-shadow: 0 30px 80px rgba(4, 8, 32, 0.65);
     }
     .login-logo {
-      width: 52px; height: 52px; border-radius: 50%;
-      background: linear-gradient(135deg, #25d366, #128c7e);
+      width: 56px; height: 56px; border-radius: 20px;
+      background: linear-gradient(135deg, #60a5fa, #4f46e5);
       display: grid; place-items: center; font-size: 26px;
       margin: 0 auto 14px;
+      box-shadow: 0 10px 25px rgba(79, 70, 229, 0.45);
     }
-    .login-card h2 { text-align: center; font-size: 20px; margin-bottom: 6px; }
-    .login-card p.sub { text-align: center; font-size: 13px; color: var(--muted); margin-bottom: 20px; }
+    .login-card h2 { text-align: center; font-size: 22px; font-weight: 700; letter-spacing: -0.3px; margin-bottom: 6px; }
+    .login-card p.sub { text-align: center; font-size: 13px; color: var(--muted); margin-bottom: 22px; }
     .login-field { margin-bottom: 14px; }
     .login-field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
     .login-field input {
       width: 100%;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 14px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 16px;
+      padding: 13px 16px;
       color: #fff;
       font-size: 15px;
       outline: none;
     }
-    .login-field input:focus { border-color: var(--wa-teal); }
+    .login-field input:focus { border-color: #93c5fd; background: rgba(255, 255, 255, 0.12); }
     .login-err { color: #fca5a5; font-size: 12px; margin-bottom: 10px; min-height: 16px; }
     .btn-login {
       width: 100%;
-      background: var(--wa-teal);
+      background: #ffffff;
       border: none;
-      border-radius: 10px;
-      padding: 12px;
-      color: #0b141a;
+      border-radius: 999px;
+      padding: 13px;
+      color: #0f172a;
       font-size: 15px;
       font-weight: 700;
       cursor: pointer;
+      transition: transform 0.15s ease;
     }
+    .btn-login:hover { transform: translateY(-1px); }
     .demo-hints {
-      margin-top: 16px;
+      margin-top: 18px;
       padding-top: 14px;
-      border-top: 1px solid var(--border);
+      border-top: 1px solid rgba(255,255,255,0.14);
       font-size: 12px;
       color: var(--muted);
       text-align: center;
     }
     .demo-pills { display: flex; justify-content: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
     .demo-pill {
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      color: var(--text);
-      border-radius: 14px;
-      padding: 4px 10px;
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: #fff;
+      border-radius: 999px;
+      padding: 5px 12px;
       font-size: 12px;
       cursor: pointer;
     }
-    .demo-pill:hover { border-color: var(--accent); }
+    .demo-pill:hover { background: rgba(255,255,255,0.2); }
 
+    /* Top Bar */
     header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
-      padding: 12px 20px;
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
+      padding: 14px 24px 8px;
+      position: relative;
+      z-index: 2;
     }
     .brand { display: flex; align-items: center; gap: 12px; }
     .brand-icon {
-      width: 38px; height: 38px; border-radius: 50%;
-      background: linear-gradient(135deg, #25d366, #128c7e);
-      display: grid; place-items: center; font-size: 19px;
+      width: 40px; height: 40px; border-radius: 14px;
+      background: linear-gradient(135deg, rgba(255,255,255,0.22), rgba(255,255,255,0.08));
+      border: 1px solid rgba(255,255,255,0.26);
+      display: grid; place-items: center; font-size: 20px;
     }
-    .brand h1 { font-size: 16px; font-weight: 700; }
+    .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: -0.3px; }
     .brand p { font-size: 12px; color: var(--muted); }
-    .nav-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .call-owner, .btn-voice {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      min-height: 44px;
-      padding: 6px 10px;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      color: var(--text);
-      background: var(--panel-2);
-      font: inherit;
-      cursor: pointer;
-      white-space: nowrap;
-      text-decoration: none;
+    .nav-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .udhaar-pill {
+      background: rgba(251, 191, 36, 0.16);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 12.5px;
+      font-weight: 600;
+      backdrop-filter: blur(12px);
     }
-    .btn-voice[aria-pressed="true"] { border-color: var(--wa-teal); color: var(--wa-teal); }
-    .voice-status {
-      padding: 0 16px;
-      background: var(--panel);
-      color: var(--muted);
-      font-size: 13px;
-    }
-    .voice-status:not(:empty) { padding-block: 6px; }
-    .chat-input :focus-visible, .call-owner:focus-visible { outline: 2px solid var(--wa-teal); outline-offset: 2px; }
     .user-badge {
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 6px 12px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      padding: 7px 14px;
       font-size: 13px;
+      backdrop-filter: blur(12px);
     }
     button.btn-logout {
-      background: transparent;
+      background: rgba(255,255,255,0.08);
       color: var(--muted);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 6px 12px;
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 999px;
+      padding: 7px 14px;
       font-size: 12px;
       cursor: pointer;
     }
-    button.btn-logout:hover { color: #fff; border-color: var(--muted); }
+    button.btn-logout:hover { color: #fff; background: rgba(255,255,255,0.16); }
 
+    /* 3-Column Bento Workspace matching Template */
     .layout {
       flex: 1;
       display: grid;
-      grid-template-columns: 1fr 400px;
+      grid-template-columns: 300px minmax(360px, 520px) 340px;
+      justify-content: center;
+      gap: 20px;
+      padding: 10px 24px 20px;
       overflow: hidden;
+      position: relative;
+      z-index: 2;
     }
-    @media (max-width: 900px) {
-      .layout { grid-template-columns: 1fr; }
-      .side-col { display: none; }
+    @media (max-width: 1120px) {
+      .layout { grid-template-columns: 1fr 340px; }
+      .left-col { display: none; }
+    }
+    @media (max-width: 820px) {
+      body { height: auto; min-height: 100vh; overflow-y: auto; }
+      .layout { grid-template-columns: 1fr; overflow: visible; padding: 10px 14px 20px; }
+      .chat-col { min-height: 70vh; }
     }
 
+    .left-col, .side-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .card {
+      border-radius: 26px;
+      padding: 18px;
+      background: var(--glass);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 20px 50px rgba(4, 9, 36, 0.35);
+    }
+    .card h3 {
+      font-size: 13px;
+      font-weight: 700;
+      color: #e0e7ff;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      letter-spacing: 0.2px;
+    }
+
+    .pill-stack { display: flex; flex-direction: column; gap: 10px; }
+    .action-pill {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      text-align: left;
+      padding: 12px 16px;
+      border-radius: 18px;
+      background: rgba(255,255,255,0.09);
+      border: 1px solid rgba(255,255,255,0.16);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      backdrop-filter: blur(16px);
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+    .action-pill:hover { background: rgba(255,255,255,0.16); transform: translateY(-1px); }
+
+    /* Center Phone-Inspired Glass Chat Frame */
     .chat-col {
       display: flex;
       flex-direction: column;
       height: 100%;
       overflow: hidden;
-      border-right: 1px solid var(--border);
+      border-radius: 34px;
+      background: linear-gradient(175deg, rgba(59, 91, 254, 0.32) 0%, rgba(25, 42, 130, 0.45) 55%, rgba(12, 20, 68, 0.65) 100%);
+      backdrop-filter: blur(26px);
+      -webkit-backdrop-filter: blur(26px);
+      border: 1.5px solid rgba(255, 255, 255, 0.24);
+      box-shadow: 0 28px 70px rgba(3, 7, 30, 0.6), inset 0 1px 0 rgba(255,255,255,0.22);
     }
+    .chat-hero {
+      padding: 18px 20px 10px;
+      text-align: center;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+    .chat-hero .wordmark {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.4px;
+    }
+    .chat-hero .sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
     .chat-messages {
       flex: 1;
       overflow-y: auto;
-      padding: 18px;
+      padding: 16px 18px;
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
     .msg {
-      max-width: 82%;
-      padding: 10px 14px;
-      border-radius: 10px;
-      font-size: 14px;
-      line-height: 1.45;
+      max-width: 84%;
+      padding: 11px 15px;
+      border-radius: 20px;
+      font-size: 13.5px;
+      line-height: 1.48;
       white-space: pre-wrap;
       word-break: break-word;
     }
-    .msg.user { align-self: flex-end; background: var(--wa-sent); border-bottom-right-radius: 2px; }
-    .msg.bot { align-self: flex-start; background: var(--wa-recv); border-bottom-left-radius: 2px; }
+    .msg.user {
+      align-self: flex-end;
+      background: rgba(255, 255, 255, 0.94);
+      color: #0f172a;
+      border-bottom-right-radius: 6px;
+      font-weight: 500;
+    }
+    .msg.bot {
+      align-self: flex-start;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #f8fafc;
+      border-bottom-left-radius: 6px;
+      backdrop-filter: blur(14px);
+    }
+    .msg.user .msg-meta { color: #64748b; }
     .msg-meta { font-size: 10px; color: var(--muted); margin-top: 4px; text-align: right; }
 
-    /* Inline Shopping Option Cards inside chat */
+    /* Inline Option Cards */
     .option-cards {
       align-self: flex-start;
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
-      max-width: 90%;
-      margin-top: -2px;
+      max-width: 96%;
     }
     .opt-card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
-      width: 210px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(14px);
+      border-radius: 20px;
+      padding: 12px 14px;
+      width: 205px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       gap: 8px;
     }
     .opt-card .opt-title { font-size: 13px; font-weight: 600; color: #fff; }
-    .opt-card .opt-sub { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+    .opt-card .opt-sub { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; }
     .btn-add-cart {
-      background: var(--wa-teal);
-      color: #0b141a;
+      background: #ffffff;
+      color: #0f172a;
       border: none;
-      border-radius: 8px;
-      padding: 7px 10px;
+      border-radius: 999px;
+      padding: 8px 12px;
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
     }
-    .btn-add-cart:hover { filter: brightness(1.08); }
+    .btn-add-cart:hover { background: #e0e7ff; }
     .btn-skip {
-      background: transparent;
+      background: rgba(255,255,255,0.08);
       color: var(--muted);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 7px 12px;
+      border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 999px;
+      padding: 8px 14px;
       font-size: 12px;
       cursor: pointer;
       align-self: center;
     }
-    .recipe-card {
-      align-self: flex-start;
-      width: min(440px, 92%);
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 12px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .recipe-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 13px;
+    .btn-rzp {
+      background: linear-gradient(135deg, #60a5fa, #3b82f6);
+      color: #fff;
+      border: none;
+      border-radius: 999px;
+      padding: 9px 14px;
+      font-size: 12.5px;
       font-weight: 700;
-      color: var(--accent);
-    }
-    .recipe-list { display: flex; flex-direction: column; gap: 6px; }
-    .recipe-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 6px 8px;
-      background: var(--panel-2);
-      border-radius: 8px;
-      font-size: 13px;
-    }
-    .recipe-label {
-      display: flex;
-      align-items: center;
-      gap: 8px;
       cursor: pointer;
-      flex: 1;
-      min-width: 0;
     }
-    .recipe-label input[type="checkbox"] { accent-color: var(--wa-teal); width: 16px; height: 16px; flex-shrink: 0; }
-    .recipe-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
-    .recipe-actions { display: flex; gap: 8px; margin-top: 2px; }
+    .btn-udhaar {
+      background: rgba(251, 191, 36, 0.22);
+      color: #fef3c7;
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      border-radius: 999px;
+      padding: 9px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
 
+    .voice-status {
+      min-height: 18px;
+      padding: 0 18px 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
     .chat-input {
       display: flex;
-      gap: 10px;
-      padding: 12px 16px;
-      background: var(--panel);
-      border-top: 1px solid var(--border);
+      gap: 8px;
+      margin: 0 14px 14px;
+      padding: 6px 6px 6px 16px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(18px);
+      align-items: center;
     }
     .chat-input input {
       flex: 1;
-      min-width: 0;
-      background: var(--panel-2);
+      background: transparent;
       border: none;
-      border-radius: 22px;
-      padding: 11px 16px;
       color: #fff;
       font-size: 14px;
       outline: none;
     }
+    .chat-input input::placeholder { color: rgba(224, 231, 255, 0.65); }
+    .btn-voice {
+      background: rgba(255,255,255,0.12);
+      color: #fff;
+      border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 999px;
+      padding: 8px 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-voice[aria-pressed="true"] {
+      background: #ef4444;
+      border-color: #f87171;
+    }
     .btn-send {
-      background: var(--wa-teal);
+      background: #ffffff;
       border: none;
-      color: #0b141a;
+      color: #0f172a;
       font-weight: 700;
-      padding: 0 20px;
-      border-radius: 22px;
+      padding: 9px 18px;
+      border-radius: 999px;
       cursor: pointer;
     }
 
-    /* Right Shopping Sidebar */
-    .side-col {
-      background: var(--panel);
-      overflow-y: auto;
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .card {
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px;
-    }
-    .card h3 {
-      font-size: 12px;
-      color: var(--accent);
-      margin-bottom: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
+    /* Right Column Widgets */
     .item-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
       font-size: 13px;
-      padding: 7px 0;
-      border-bottom: 1px solid rgba(255,255,255,0.06);
+      padding: 8px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
       gap: 8px;
     }
     .item-row:last-child { border-bottom: none; }
@@ -357,89 +448,61 @@
       font-weight: 700;
       padding-top: 10px;
       margin-top: 6px;
-      border-top: 1px solid var(--border);
+      border-top: 1px solid rgba(255,255,255,0.16);
     }
-    .cart-actions {
-      display: flex;
-      gap: 8px;
-      margin-top: 12px;
-    }
+    .cart-actions { display: flex; gap: 8px; margin-top: 12px; }
     .btn-checkout {
       flex: 1;
-      background: var(--accent);
-      color: #0b141a;
+      background: #ffffff;
+      color: #0f172a;
       border: none;
-      border-radius: 8px;
-      padding: 10px;
+      border-radius: 999px;
+      padding: 10px 14px;
       font-weight: 700;
       font-size: 13px;
       cursor: pointer;
     }
     .btn-cancel {
-      background: transparent;
-      color: #fca5a5;
-      border: 1px solid #7f1d1d;
-      border-radius: 8px;
-      padding: 10px 12px;
+      background: rgba(239, 68, 68, 0.16);
+      color: #fecaca;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: 999px;
+      padding: 10px 14px;
       font-size: 12px;
       cursor: pointer;
     }
     .btn-mini-add {
-      background: #134e4a;
-      color: #5eead4;
-      border: 1px solid #0f766e;
-      border-radius: 6px;
-      padding: 4px 9px;
-      font-size: 11px;
+      background: rgba(255,255,255,0.16);
+      color: #fff;
+      border: 1px solid rgba(255,255,255,0.24);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
     }
-    .btn-mini-add:hover { background: var(--wa-teal); color: #0b141a; }
+    .btn-mini-add:hover { background: #ffffff; color: #0f172a; }
     .bill-box {
-      background: #0b141a;
-      border-radius: 8px;
-      padding: 10px;
+      background: rgba(7, 12, 38, 0.45);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 14px;
+      padding: 10px 12px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
+      font-size: 11.5px;
       white-space: pre-wrap;
       margin-top: 6px;
     }
-    .udhaar-pill {
-      background: #422006;
-      border: 1px solid #d97706;
-      color: #fde68a;
-      border-radius: 20px;
-      padding: 6px 12px;
-      font-size: 12px;
-      font-weight: 600;
-    }
-    .btn-rzp {
-      background: #2563eb;
-      color: #fff;
-      border: none;
-      border-radius: 8px;
-      padding: 9px 14px;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .btn-udhaar {
-      background: #78350f;
-      color: #fef3c7;
-      border: 1px solid #d97706;
-      border-radius: 8px;
-      padding: 9px 14px;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-    }
     .rzp-card {
-      width: 100%; max-width: 380px; background: #0f172a; border: 1px solid #334155;
-      border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+      width: 100%; max-width: 380px;
+      border-radius: 28px;
+      overflow: hidden;
+      background: linear-gradient(160deg, rgba(30, 50, 140, 0.92), rgba(10, 16, 51, 0.96));
+      border: 1px solid rgba(255,255,255,0.24);
+      box-shadow: 0 28px 70px rgba(0,0,0,0.65);
     }
-    .rzp-head { background: #1d4ed8; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; }
-    .rzp-body { padding: 18px 20px; }
+    .rzp-head { padding: 18px 22px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.14); }
+    .rzp-body { padding: 20px 22px; }
   </style>
 </head>
 <body>
@@ -447,14 +510,14 @@
   <div class="login-overlay" id="loginOverlay">
     <form class="login-card" onsubmit="event.preventDefault(); submitLogin();">
       <div class="login-logo">🛒</div>
-      <h2>Sharma Kirana Store</h2>
+      <h2>KiranaG</h2>
       <p class="sub">Enter your WhatsApp / mobile number to start shopping</p>
       <div class="login-field">
         <label for="phoneInput">Mobile Number</label>
         <input id="phoneInput" type="tel" placeholder="e.g. 9876543210" maxlength="15" autocomplete="tel" required />
       </div>
       <div class="login-err" id="loginErr"></div>
-      <button type="submit" class="btn-login">Continue to Store →</button>
+      <button type="submit" class="btn-login">Continue to KiranaG →</button>
       <div class="demo-hints">
         Regular demo accounts:
         <div class="demo-pills">
@@ -468,20 +531,20 @@
   <!-- UPI QR Payment Modal -->
   <div class="login-overlay hidden" id="qrModal">
     <div class="rzp-card">
-      <div class="rzp-head" style="background:#075e54;">
+      <div class="rzp-head">
         <div>
           <div style="font-weight:700;font-size:15px;">Pay Online via UPI QR</div>
-          <div style="font-size:11px;color:#d1fae5;" id="qrOrderMeta">Sharma Kirana Store</div>
+          <div style="font-size:11px;color:var(--muted);" id="qrOrderMeta">KiranaG Store</div>
         </div>
-        <div style="font-weight:800;font-size:18px;" id="qrAmountText">₹0</div>
+        <div style="font-weight:800;font-size:20px;" id="qrAmountText">₹0</div>
       </div>
       <div class="rzp-body" style="text-align:center;">
-        <div style="background:#fff;padding:12px;border-radius:12px;display:inline-block;margin-bottom:12px;">
-          <img id="qrImg" alt="UPI QR Code" width="210" height="210" style="display:block;" />
+        <div style="background:#fff;padding:12px;border-radius:18px;display:inline-block;margin-bottom:12px;">
+          <img id="qrImg" alt="UPI QR Code" width="200" height="200" style="display:block;" />
         </div>
         <div style="font-size:12px;color:var(--muted);margin-bottom:14px;">Scan with GPay / PhonePe / Paytm<br>UPI ID: <strong style="color:#fff;">sharmakirana@upi</strong></div>
         <div style="display:flex;gap:8px;">
-          <button type="button" class="btn-add-cart" style="flex:1;padding:10px;" onclick="confirmUpiPaid()">✅ I've Paid</button>
+          <button type="button" class="btn-add-cart" style="flex:1;padding:11px;" onclick="confirmUpiPaid()">✅ I've Paid</button>
           <button type="button" class="btn-logout" onclick="closeQrModal()">Close</button>
         </div>
       </div>
@@ -492,12 +555,11 @@
     <div class="brand">
       <div class="brand-icon">🛒</div>
       <div>
-        <h1>Sharma Kirana Store</h1>
-        <p>Type or speak your order in Hinglish</p>
+        <h1>KiranaG</h1>
+        <p>Sharma Kirana Store • Smart Hinglish Assistant</p>
       </div>
     </div>
     <div class="nav-actions">
-      <!-- shop-call-link -->
       <span class="udhaar-pill" id="udhaarBadge">📒 Udhaar: ₹0</span>
       <span class="user-badge" id="userBadge">Not logged in</span>
       <button class="btn-logout" onclick="logout()">Switch Number</button>
@@ -505,20 +567,54 @@
   </header>
 
   <div class="layout">
+    <!-- Left Ambient Bento Column (inspired by template) -->
+    <aside class="left-col">
+      <div class="card">
+        <h3><span>📈 Your Kirana Activity</span></h3>
+        <svg viewBox="0 0 240 78" style="width:100%;height:78px;overflow:visible;">
+          <defs>
+            <linearGradient id="kgLine" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.4"/>
+              <stop offset="50%" stop-color="#ffffff" stop-opacity="0.95"/>
+              <stop offset="100%" stop-color="#60a5fa" stop-opacity="0.7"/>
+            </linearGradient>
+          </defs>
+          <path d="M 6 58 C 36 52, 48 22, 78 34 C 108 46, 125 14, 158 24 C 188 34, 205 18, 234 26"
+                fill="none" stroke="url(#kgLine)" stroke-width="2.5" stroke-linecap="round"/>
+          <circle cx="158" cy="24" r="4.5" fill="#fff"/>
+          <circle cx="158" cy="24" r="9" fill="rgba(255,255,255,0.22)"/>
+        </svg>
+        <div id="usualBox" style="font-size:12px;color:var(--muted);margin-top:6px;">Remembering your usual staples &amp; snacks.</div>
+      </div>
+
+      <div class="pill-stack">
+        <button type="button" class="action-pill" onclick="sendText('Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha.')">🧠 Repeat pichli baar wala order</button>
+        <button type="button" class="action-pill" onclick="sendText('suggest')">✨ Suggest items for me</button>
+        <button type="button" class="action-pill" onclick="sendText('cart')">🛍️ Show my current basket</button>
+      </div>
+    </aside>
+
+    <!-- Center Hero Chat Frame -->
     <div class="chat-col">
+      <div class="chat-hero">
+        <div class="wordmark">KiranaG</div>
+        <div class="sub">Ask availability, speak in Hinglish, or tap to add</div>
+      </div>
+
       <div class="chat-messages" id="chatMessages">
-        <div class="msg bot">Namaste! 🙏 Sharma Kirana Store mein aapka swagat hai.
+        <div class="msg bot">Namaste! 🙏 KiranaG mein aapka swagat hai.
 Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       </div>
 
       <p id="voiceStatus" class="voice-status" role="status"></p>
       <form class="chat-input" onsubmit="event.preventDefault(); sendMessage();">
-        <input id="msgInput" type="text" aria-label="Order message" placeholder="Type your order…" autocomplete="off" />
+        <input id="msgInput" type="text" aria-label="Order message" placeholder="Talk or type your order…" autocomplete="off" />
         <button id="voiceButton" type="button" class="btn-voice" aria-pressed="false" aria-describedby="voiceStatus">🎙 Speak</button>
         <button type="submit" class="btn-send">Send</button>
       </form>
     </div>
 
+    <!-- Right Shopping Bento Column -->
     <aside class="side-col">
       <div class="card">
         <h3>🛍️ Your Cart <span id="cartCount" style="color:var(--muted);font-weight:500;">0 items</span></h3>
@@ -531,7 +627,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       </div>
 
       <div class="card">
-        <h3>🧾 Your Recent Bills</h3>
+        <h3>🧾 Recent Bills</h3>
         <div id="myBills" style="color:var(--muted);font-size:13px;">Sign in to see your bills.</div>
       </div>
     </aside>
@@ -567,8 +663,6 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
 
     function logout() {
       cancelVoice();
-      document.getElementById('msgInput').value = '';
-      document.getElementById('voiceStatus').textContent = '';
       activePhone = '';
       latestQuote = null;
       awaitingConf = false;
@@ -626,83 +720,12 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       box.scrollTop = box.scrollHeight;
     }
 
-    function escHtml(s) {
-      return String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-    }
-
-    function addRecipeCard(bundle) {
-      if (!bundle || !(bundle.available_products || []).length) return;
-      const box = document.getElementById('chatMessages');
-      const card = document.createElement('div');
-      card.className = 'recipe-card';
-
-      const products = bundle.available_products;
-      const rowsHtml = products.map((p, idx) => `
-        <div class="recipe-row">
-          <label class="recipe-label">
-            <input type="checkbox" data-idx="${idx}" checked />
-            <span>${escHtml(p.name)}</span>
-          </label>
-          <span class="recipe-meta">₹${p.price} · ${p.stock} left</span>
-        </div>
-      `).join('');
-
-      const unavailHtml = (bundle.unavailable || []).length
-        ? `<div class="recipe-meta" style="white-space:normal;">Not in stock: ${escHtml(bundle.unavailable.join(', '))}</div>`
-        : '';
-
-      card.innerHTML = `
-        <div class="recipe-head">
-          <span>🍳 ${escHtml(bundle.dish || 'Recipe')} Ingredients</span>
-          <span class="recipe-total">₹${bundle.bundle_total || 0}</span>
-        </div>
-        <div class="recipe-list">${rowsHtml}</div>
-        ${unavailHtml}
-        <div class="recipe-actions">
-          <button type="button" class="btn-add-cart" style="flex:1;padding:9px 12px;">🛒 Add Selected to Cart</button>
-          <button type="button" class="btn-skip">Dismiss</button>
-        </div>
-      `;
-
-      const totalEl = card.querySelector('.recipe-total');
-      const addBtn = card.querySelector('.btn-add-cart');
-      const dismissBtn = card.querySelector('.btn-skip');
-      const checkboxes = Array.from(card.querySelectorAll('input[type="checkbox"]'));
-
-      function updateTotal() {
-        const chosen = checkboxes.filter(cb => cb.checked).map(cb => products[Number(cb.dataset.idx)]);
-        const sum = chosen.reduce((acc, p) => acc + (p.price || 0) * (p.qty || 1), 0);
-        totalEl.textContent = `₹${sum}`;
-        addBtn.disabled = chosen.length === 0;
-        addBtn.textContent = chosen.length
-          ? `🛒 Add ${chosen.length} Item${chosen.length > 1 ? 's' : ''} (₹${sum})`
-          : 'Select items above';
-      }
-      checkboxes.forEach(cb => cb.addEventListener('change', updateTotal));
-      updateTotal();
-
-      addBtn.onclick = () => {
-        const chosen = checkboxes.filter(cb => cb.checked).map(cb => products[Number(cb.dataset.idx)]);
-        if (!chosen.length) return;
-        card.remove();
-        if (chosen.length === products.length) {
-          sendText('add all');
-        } else {
-          sendText(chosen.map(p => `${p.qty || 1} ${p.name}`).join(', '));
-        }
-      };
-      dismissBtn.onclick = () => card.remove();
-
-      box.appendChild(card);
-      box.scrollTop = box.scrollHeight;
-    }
-
     function addConfirmBar(totalText) {
       const box = document.getElementById('chatMessages');
       const wrap = document.createElement('div');
       wrap.className = 'option-cards';
       wrap.innerHTML = `
-        <button type="button" class="btn-add-cart" style="padding:9px 16px;">✅ Confirm &amp; Place Order (${totalText})</button>
+        <button type="button" class="btn-add-cart" style="padding:10px 18px;">✅ Confirm &amp; Place Order (${totalText})</button>
         <button type="button" class="btn-skip">Cancel Cart</button>
       `;
       const [okBtn, cancelBtn] = wrap.querySelectorAll('button');
@@ -720,26 +743,38 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const wrap = document.createElement('div');
       wrap.className = 'option-cards';
       wrap.innerHTML = `
-        <button type="button" class="btn-add-cart" style="padding:9px 14px;">Take Away</button>
-        <button type="button" class="btn-rzp">Deliver Now</button>
+        <button type="button" class="btn-rzp">🚚 Deliver Now (Pay Online)</button>
+        <button type="button" class="btn-add-cart" style="padding:9px 14px;">🛍️ Take Away (Pack Order)</button>
+        <button type="button" class="btn-udhaar">📒 Add to Shop Udhaar</button>
       `;
-      const [takeaway, delivery] = wrap.querySelectorAll('button');
-      takeaway.onclick = () => showPayment('takeaway');
-      delivery.onclick = () => showPayment('delivery');
-
-      function showPayment(fulfillment) {
-        wrap.innerHTML = `
-          <button type="button" class="btn-rzp">Pay online</button>
-          <button type="button" class="btn-udhaar">Add to Udhaar</button>
-        `;
-        const [online, udhaar] = wrap.querySelectorAll('button');
-        online.onclick = () => showQrPayment(bill, wrap, fulfillment);
-        udhaar.onclick = () => payWithUdhaar(bill.bill_id, wrap, fulfillment);
-        online.focus();
-      }
-
+      const [deliverBtn, takeawayBtn, udhaarBtn] = wrap.querySelectorAll('button');
+      deliverBtn.onclick = () => showQrPayment(bill, wrap, 'delivery');
+      takeawayBtn.onclick = () => chooseTakeAway(bill, wrap);
+      udhaarBtn.onclick = () => payWithUdhaar(bill.bill_id, wrap);
       box.appendChild(wrap);
       box.scrollTop = box.scrollHeight;
+    }
+
+    async function chooseTakeAway(bill, wrap) {
+      try {
+        const res = await fetch('/api/orders/takeaway', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bill_id: bill.bill_id, fulfillment: 'takeaway' })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success) {
+            if (wrap) wrap.remove();
+            addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain (Pay at shop ya Udhaar).`, 'bot');
+            await refreshCustomer();
+            return;
+          }
+        }
+      } catch (_) {}
+      if (wrap) wrap.remove();
+      addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain.`, 'bot');
+      await refreshCustomer();
     }
 
     function showQrPayment(bill, wrap, fulfillment = 'delivery') {
@@ -747,7 +782,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const upiUri = `upi://pay?pa=sharmakirana@upi&pn=Sharma%20Kirana%20Store&am=${bill.total}&cu=INR&tn=${encodeURIComponent(bill.bill_id)}`;
       document.getElementById('qrOrderMeta').textContent = `${fulfillment === 'delivery' ? '🚚 Home Delivery' : 'Pickup'} • ${bill.bill_id}`;
       document.getElementById('qrAmountText').textContent = `₹${bill.total}`;
-      document.getElementById('qrImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=${encodeURIComponent(upiUri)}`;
+      document.getElementById('qrImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(upiUri)}`;
       document.getElementById('qrModal').classList.remove('hidden');
     }
 
@@ -776,11 +811,11 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       }
     }
 
-    async function payWithUdhaar(billId, wrap, fulfillment) {
+    async function payWithUdhaar(billId, wrap) {
       const res = await fetch('/api/payments/udhaar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bill_id: billId, fulfillment })
+        body: JSON.stringify({ bill_id: billId })
       });
       const data = await res.json();
       if (data.success) {
@@ -807,8 +842,6 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         latestQuote = null;
         awaitingConf = false;
         if (data.bill) addPaymentOptions(data.bill);
-      } else if (data.recipe_bundle && (data.recipe_bundle.available_products || []).length) {
-        addRecipeCard(data.recipe_bundle);
       } else if (data.pending_substitute && data.pending_substitute.length) {
         addOptionCards(data.pending_substitute);
       } else if (awaitingConf && latestQuote) {
@@ -845,120 +878,137 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       resetVoiceButton();
     }
 
-    function finishVoice(session, transcript, message) {
-      if (voiceSession !== session) return;
-      cancelVoice();
-      if (transcript) {
-        voiceInput.value = [voiceInput.value.trim(), transcript].filter(Boolean).join(' ');
-        voiceStatus.textContent = 'Review the words, then tap Send.';
-        voiceInput.focus();
-      } else {
-        voiceStatus.textContent = message || 'No speech detected. Tap Speak to try again.';
-      }
-    }
-
-    function showListening() {
-      voiceButton.disabled = false;
-      voiceButton.setAttribute('aria-pressed', 'true');
-      voiceButton.textContent = '■ Stop';
-      voiceStatus.textContent = 'Listening… Say “aur” between items, then tap Stop.';
-    }
-
-    function startBrowserVoice(session) {
-      const recognition = new Recognition();
-      recognition.lang = 'en-IN';
-      recognition.interimResults = false;
-      let transcript = '';
-      session.stop = () => recognition.stop();
-      session.cancel = () => {
-        recognition.onend = null;
-        recognition.onerror = null;
-        recognition.abort();
-      };
-      recognition.onstart = () => { if (voiceSession === session) showListening(); };
-      recognition.onresult = event => {
-        transcript = Array.from(event.results, result => result[0].transcript).join(' ').trim();
-      };
-      recognition.onerror = event => {
-        const message = ['not-allowed', 'service-not-allowed'].includes(event.error)
-          ? 'Allow microphone access to speak your order.'
-          : event.error === 'no-speech'
-            ? 'No speech detected. Tap Speak to try again.'
-            : 'Browser dictation could not connect. Try again or use your keyboard microphone.';
-        finishVoice(session, transcript, message);
-      };
-      recognition.onend = () => finishVoice(session, transcript);
-      recognition.start();
-    }
-
-    async function startServerVoice(session) {
-      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
-      const releaseMic = () => stream.getTracks().forEach(track => track.stop());
-      if (voiceSession !== session) {
-        releaseMic();
+    function handleVoiceTranscript(transcript, note) {
+      if (!transcript) {
+        voiceStatus.textContent = 'No words detected. Tap 🎙 Speak to try again.';
         return;
       }
-      let recorder;
-      let timer;
-      const upload = new AbortController();
-      session.cancel = () => {
-        clearTimeout(timer);
-        upload.abort();
-        if (recorder?.state === 'recording') recorder.stop();
-        releaseMic();
-      };
-      const mediaType = ['audio/webm', 'audio/mp4'].find(type => MediaRecorder.isTypeSupported(type));
-      recorder = mediaType ? new MediaRecorder(stream, {mimeType: mediaType}) : new MediaRecorder(stream);
-      const chunks = [];
-      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-      recorder.onerror = () => finishVoice(session, '', 'Recording failed. Tap Speak to try again.');
-      session.stop = () => recorder.stop();
-      recorder.onstop = async () => {
-        releaseMic();
-        clearTimeout(timer);
-        if (voiceSession !== session) return;
-        voiceButton.disabled = true;
-        voiceStatus.textContent = 'Transcribing your order…';
-        if (!chunks.length) {
-          finishVoice(session, '');
-          return;
-        }
+      voiceInput.value = [voiceInput.value.trim(), transcript].filter(Boolean).join(' ');
+      voiceStatus.textContent = note;
+      voiceInput.focus();
+    }
 
+    function startBrowserVoice() {
+      if (!Recognition) {
+        voiceStatus.textContent = 'Voice typing is unavailable in this browser. Please type your order.';
+        return;
+      }
+      const recognition = new Recognition();
+      let transcript = '';
+      let failed = false;
+      const session = {
+        stop: () => recognition.stop(),
+        cancel: () => recognition.abort(),
+      };
+      voiceSession = session;
+      recognition.lang = 'en-IN';
+      recognition.interimResults = true;
+      recognition.onstart = () => {
+        if (voiceSession !== session) return;
+        voiceButton.disabled = false;
+        voiceButton.setAttribute('aria-pressed', 'true');
+        voiceButton.textContent = '■ Stop';
+        voiceStatus.textContent = 'Listening… Say “aur” between items.';
+      };
+      recognition.onresult = event => {
+        transcript = Array.from(event.results, result => result[0].transcript).join(' ').trim();
+        if (transcript) voiceStatus.textContent = `Hearing: "${transcript}"`;
+      };
+      recognition.onerror = event => {
+        if (voiceSession !== session) return;
+        failed = true;
+        voiceStatus.textContent = ['not-allowed', 'service-not-allowed'].includes(event.error)
+          ? 'Allow microphone access to use voice ordering.'
+          : 'Could not hear clearly. Try speaking again or type it.';
+      };
+      recognition.onend = () => {
+        if (voiceSession !== session) return;
+        voiceSession = null;
+        resetVoiceButton();
+        if (!failed) handleVoiceTranscript(transcript, 'Check the words, then tap Send.');
+      };
+      voiceButton.disabled = true;
+      voiceStatus.textContent = 'Starting the microphone…';
+      try {
+        recognition.start();
+      } catch {
+        voiceSession = null;
+        resetVoiceButton();
+        voiceStatus.textContent = 'Could not start the microphone. Try again or type your order.';
+      }
+    }
+
+    async function startSarvamVoice() {
+      voiceButton.disabled = true;
+      voiceStatus.textContent = 'Starting the microphone…';
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      } catch {
+        resetVoiceButton();
+        voiceStatus.textContent = 'Allow microphone access to use voice ordering.';
+        return;
+      }
+
+      const chunks = [];
+      let aborted = false;
+      const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+        .find(type => MediaRecorder.isTypeSupported?.(type));
+      const recorder = mimeType ? new MediaRecorder(stream, {mimeType}) : new MediaRecorder(stream);
+      const session = {
+        stop: () => recorder.state !== 'inactive' && recorder.stop(),
+        cancel: () => {
+          aborted = true;
+          if (recorder.state !== 'inactive') recorder.stop();
+          stream.getTracks().forEach(track => track.stop());
+        },
+      };
+      voiceSession = session;
+      recorder.ondataavailable = event => {
+        if (event.data?.size) chunks.push(event.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(track => track.stop());
+        if (voiceSession !== session || aborted) return;
+        voiceSession = null;
         try {
-          const mimeType = recorder.mimeType || mediaType || 'audio/webm';
-          const blob = new Blob(chunks, {type: mimeType});
-          const audio = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result);
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
+          const blob = new Blob(chunks, {type: recorder.mimeType || mimeType || 'audio/webm'});
+          const base64 = await new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onloadend = () => resolve(r.result);
+            r.onerror = reject;
+            r.readAsDataURL(blob);
           });
-          if (voiceSession !== session) return;
           const response = await fetch('/api/voice/stt', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({audio_base64: audio, mime_type: mimeType}),
-            signal: upload.signal
+            body: JSON.stringify({audio_base64: base64, mime_type: blob.type})
           });
-          const data = await response.json();
-          if (!response.ok || !data.success) throw new Error('Transcription failed');
-          finishVoice(session, data.transcript);
+          const data = await response.json().catch(() => null);
+          resetVoiceButton();
+          if (!response.ok || !data?.success) {
+            if (Recognition) {
+              useBrowserNext = true;
+              voiceStatus.textContent = 'Tap 🎙 Speak again to use browser voice typing.';
+            } else {
+              voiceStatus.textContent = data?.error || 'Could not understand the recording. Try again.';
+            }
+            return;
+          }
+          handleVoiceTranscript((data.transcript || '').trim(), 'Heard via Sarvam AI. Tap Send.');
         } catch {
-          if (voiceSession !== session) return;
-          useBrowserNext = Boolean(Recognition);
-          finishVoice(session, '', useBrowserNext
-            ? 'Voice service is unavailable. Tap Speak to try browser dictation.'
-            : 'Voice service is unavailable. Use your keyboard microphone or type your order.');
+          resetVoiceButton();
+          voiceStatus.textContent = 'Voice transcription failed. Try again or type your order.';
         }
       };
       recorder.start();
-      timer = setTimeout(() => {
-        if (voiceSession === session && recorder.state === 'recording') recorder.stop();
-      }, 20000);
-      showListening();
+      voiceButton.disabled = false;
+      voiceButton.setAttribute('aria-pressed', 'true');
+      voiceButton.textContent = '■ Stop';
+      voiceStatus.textContent = 'Listening (Sarvam AI)… Tap ■ Stop when done.';
     }
 
-    voiceButton.addEventListener('click', async () => {
+    voiceButton.addEventListener('click', () => {
       if (!activePhone) return;
       if (voiceSession) {
         voiceButton.disabled = true;
@@ -966,34 +1016,15 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         voiceSession.stop();
         return;
       }
-
       const useServer = serverVoiceAvailable && canRecord && !useBrowserNext;
-      if (!useServer && !Recognition) {
-        voiceStatus.textContent = 'Voice typing is unavailable here. Use your keyboard microphone or type your order.';
-        return;
-      }
-
-      const session = {stop() {}, cancel() {}};
-      voiceSession = session;
-      voiceButton.disabled = true;
-      voiceStatus.textContent = 'Starting microphone…';
-      try {
-        if (useServer) await startServerVoice(session);
-        else startBrowserVoice(session);
-      } catch (error) {
-        if (voiceSession !== session) return;
-        finishVoice(session, '', error.name === 'NotAllowedError'
-          ? 'Allow microphone access to speak your order.'
-          : 'Could not start the microphone. Try again or type your order.');
-      }
+      if (useServer) startSarvamVoice();
+      else startBrowserVoice();
     });
 
     async function sendMessage() {
       const input = document.getElementById('msgInput');
       const text = input.value.trim();
       if (!text) return;
-      cancelVoice();
-      voiceStatus.textContent = '';
       input.value = '';
       await sendText(text);
     }
@@ -1036,6 +1067,12 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       document.getElementById('userBadge').textContent = `${displayName} • ${activePhone}`;
       document.getElementById('udhaarBadge').textContent = `📒 Udhaar: ₹${udhaar}`;
 
+      const histItems = state.customer_history || [];
+      if (histItems.length) {
+        const names = [...new Set(histItems.map(h => h.product_name.split(' (')[0]))].slice(0, 3);
+        document.getElementById('usualBox').textContent = `Usual: ${names.join(', ')}`;
+      }
+
       if (restoreChat) {
         const box = document.getElementById('chatMessages');
         const hist = state.chat_history || [];
@@ -1043,7 +1080,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
           box.innerHTML = '';
           hist.forEach(m => addMsg(m.message, m.role));
         } else {
-          box.innerHTML = `<div class="msg bot">Namaste ${displayName}! 🙏 Sharma Kirana Store mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
+          box.innerHTML = `<div class="msg bot">Namaste ${displayName}! 🙏 KiranaG mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
         }
         try {
           const cartRes = await fetch(`/api/cart?customer=${encodeURIComponent(activePhone)}`);
@@ -1090,7 +1127,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
             <div style="margin-bottom:8px;">
               <div style="display:flex;justify-content:space-between;font-size:13px;">
                 <strong>${b.id}</strong>
-                <span style="color:var(--accent);">₹${b.total}</span>
+                <span style="color:var(--mint);">₹${b.total}</span>
               </div>
               <div class="bill-box">${(b.items_json || []).map(i => `${i.name} × ${i.qty} = ₹${i.line_total}`).join('\n')}</div>
             </div>`).join('')
