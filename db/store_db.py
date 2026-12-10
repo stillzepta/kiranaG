@@ -160,9 +160,12 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
     ):
         if name not in bill_cols:
             cur.execute(f"ALTER TABLE bills ADD COLUMN {name} {ddl}")
-    cur.execute("UPDATE bills SET subtotal_paise=CAST(ROUND(subtotal*100) AS INTEGER) WHERE subtotal_paise IS NULL")
-    cur.execute("UPDATE bills SET discount_paise=CAST(ROUND(discount*100) AS INTEGER) WHERE discount_paise IS NULL")
-    cur.execute("UPDATE bills SET total_paise=CAST(ROUND(total*100) AS INTEGER) WHERE total_paise IS NULL")
+    if "subtotal" in bill_cols:
+        cur.execute("UPDATE bills SET subtotal_paise=CAST(ROUND(subtotal*100) AS INTEGER) WHERE subtotal_paise IS NULL")
+    if "discount" in bill_cols:
+        cur.execute("UPDATE bills SET discount_paise=CAST(ROUND(discount*100) AS INTEGER) WHERE discount_paise IS NULL")
+    if "total" in bill_cols:
+        cur.execute("UPDATE bills SET total_paise=CAST(ROUND(total*100) AS INTEGER) WHERE total_paise IS NULL")
     customer_cols = {r["name"] for r in cur.execute("PRAGMA table_info(customers)").fetchall()}
     if "udhaar_balance_paise" not in customer_cols:
         cur.execute("ALTER TABLE customers ADD COLUMN udhaar_balance_paise INTEGER DEFAULT 0")

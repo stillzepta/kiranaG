@@ -1,0 +1,3 @@
+"""Vercel ASGI entrypoint."""
+
+from server import app  # noqa: F401

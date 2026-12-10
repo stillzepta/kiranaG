@@ -41,7 +41,7 @@ class MCPHub:
         python_exe = sys.executable
         env = {
             **os.environ,
-            "PYTHONPATH": str(ROOT_DIR),
+            "PYTHONPATH": os.pathsep.join([str(ROOT_DIR), *sys.path]),
             "KIRANA_DB_PATH": str(Path(get_db_path()).resolve()),
         }
         for server_name, script_path in SERVER_SCRIPTS.items():

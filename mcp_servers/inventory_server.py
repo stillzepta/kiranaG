@@ -183,8 +183,8 @@ def suggest_alternatives(product_id: str, quantity: int = 1) -> dict:
         if candidate:
             alternatives.append(row_to_dict(candidate))
     cat_rows = conn.execute(
-        "SELECT * FROM products WHERE category = ? AND id != ? AND stock >= ? ORDER BY ABS(price - ?) ASC, id",
-        (target["category"], product_id, quantity, target["price"]),
+        "SELECT * FROM products WHERE category = ? AND id != ? AND stock >= ? ORDER BY ABS(price_paise - ?) ASC, id",
+        (target["category"], product_id, quantity, target["price_paise"]),
     ).fetchall()
     preferred_ids = {item["id"] for item in alternatives}
     alternatives.extend(row_to_dict(row) for row in cat_rows if row["id"] not in preferred_ids)

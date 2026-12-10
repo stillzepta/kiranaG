@@ -21,6 +21,8 @@ from whatsapp import whatsapp_router
 
 ROOT_DIR = Path(__file__).resolve().parent
 WEB_INDEX = ROOT_DIR / "web" / "index.html"
+CUSTOMER_HTML = ROOT_DIR / "web" / "customer.html"
+OWNER_HTML = ROOT_DIR / "web" / "owner.html"
 
 # Load .env if present (without external dependencies)
 _env_file = ROOT_DIR / ".env"
@@ -34,6 +36,7 @@ if _env_file.exists():
 hub = MCPHub()
 agent = KiranaAgent(hub)
 demo_lock = asyncio.Lock()
+recent_mcp_traces: list[dict] = []
 
 
 async def _ensure_ready() -> None:
@@ -44,11 +47,16 @@ async def _ensure_ready() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    await _ensure_ready()
+    init_db()
+    try:
+        await hub.connect()
+    except Exception:
+        pass
     try:
         yield
     finally:
-        await hub.close()
+        if hub.connected:
+            await hub.close()
 
 
 app = FastAPI(title="Kirana Store MCP Agent", lifespan=lifespan)
@@ -59,6 +67,11 @@ class ChatRequest(BaseModel):
     customer: str = "9876543210"
     message: str
     quote_id: str | None = None
+
+
+class RestockRequest(BaseModel):
+    product_id: str
+    delta: int = 10
 
 
 class DraftUpdateRequest(BaseModel):
@@ -79,8 +92,14 @@ async def health() -> dict:
 
 
 @app.get("/", response_class=HTMLResponse)
+@app.get("/customer", response_class=HTMLResponse)
 async def index() -> str:
-    return WEB_INDEX.read_text(encoding="utf-8")
+    return CUSTOMER_HTML.read_text(encoding="utf-8")
+
+
+@app.get("/owner", response_class=HTMLResponse)
+async def owner_dashboard() -> str:
+    return OWNER_HTML.read_text(encoding="utf-8")
 
 
 @app.post("/api/chat")
@@ -115,6 +134,7 @@ async def get_state(customer: str = "9876543210") -> dict:
     return {
         "mcp_servers": ["inventory", "billing", "customer_memory", "supplier"],
         "mcp_tools": hub.tools_metadata,
+        "recent_mcp_traces": recent_mcp_traces,
         "inventory": inv.get("products", []),
         "low_stock": low.get("low_stock_products", []),
         "bills": bills.get("bills", []),
@@ -141,6 +161,51 @@ async def invoices(limit: int = 20) -> dict:
 @app.get("/api/invoices/{invoice_id}")
 async def invoice(invoice_id: str) -> dict:
     return await hub.call_tool("get_bill", {"bill_id": invoice_id})
+
+
+@app.post("/api/inventory/restock")
+async def restock_item(req: RestockRequest) -> dict:
+    await _ensure_ready()
+    trace: list[dict] = []
+    res = await hub.call_tool(
+        "update_inventory",
+        {"product_id": req.product_id, "delta": req.delta},
+        trace=trace,
+    )
+    if trace:
+        recent_mcp_traces[:0] = trace
+        del recent_mcp_traces[40:]
+    return res
+
+
+@app.post("/api/drafts/generate")
+async def generate_low_stock_drafts() -> dict:
+    await _ensure_ready()
+    trace: list[dict] = []
+    low = await hub.call_tool("get_low_stock_products", {}, trace=trace)
+    pids = [p["id"] for p in low.get("low_stock_products", [])]
+    if not pids:
+        return {"drafts_created": 0, "drafts": []}
+    res = await hub.call_tool("draft_reorder_message", {"product_ids": pids}, trace=trace)
+    if trace:
+        recent_mcp_traces[:0] = list(reversed(trace))
+        del recent_mcp_traces[40:]
+    return res
+
+
+@app.post("/api/drafts/{draft_id}/edit")
+async def edit_draft(draft_id: str, req: DraftUpdateRequest) -> dict:
+    await _ensure_ready()
+    trace: list[dict] = []
+    res = await hub.call_tool(
+        "update_reorder_draft",
+        {"draft_id": draft_id, "message_text": req.message_text},
+        trace=trace,
+    )
+    if trace:
+        recent_mcp_traces[:0] = trace
+        del recent_mcp_traces[40:]
+    return res
 
 
 @app.post("/api/drafts/{draft_id}/send")
