@@ -100,3 +100,56 @@ shopkeeper. Text replies are supported. Supplier drafts remain in the dashboard.
 Incoming message IDs are stored in SQLite to avoid reprocessing repeat callbacks.
 If a worker stops midway through handling a new order, check the dashboard
 before asking the customer to retry their confirmation.
+
+## Turn-based phone ordering (Twilio Voice)
+
+`POST /voice/incoming` greets the caller; `POST /voice/gather` accepts Twilio's
+`SpeechResult` or keypad input. Twilio performs transcription with `<Gather>` and
+reads the agent's responses with `<Say>`. The same KiranaAgent handles catalog,
+cart, quotes, checkout, invoice, history, and supplier drafts through MCP.
+
+Set these environment variables on Cloud Run / Render:
+
+| Variable | Value |
+| --- | --- |
+| `TWILIO_AUTH_TOKEN` | Twilio account auth token, stored as a secret |
+| `VOICE_PUBLIC_BASE_URL` | Exact external HTTPS origin, e.g. `https://kirana-backend-549894966197.asia-south1.run.app` (no path) |
+| `VOICE_STT_LANGUAGE` | Default `en-IN`; test Hinglish transcription with your callers. `hi-IN` may produce Devanagari that needs the optional interpreter. |
+| `VOICE_TTS_VOICE` | Default `Polly.Aditi`; use a Twilio-supported voice/language pair |
+| `VOICE_TTS_LANGUAGE` | Default `en-IN` |
+| `VOICE_DEMO_CALLER` | Optional specific tester's E.164 number, e.g. `+919876543210` |
+| `VOICE_DEMO_CUSTOMER` | Customer identifier for that tester only; defaults to `9876543210` |
+
+Run adapter tests with `.venv/bin/python tests/test_voice.py`. These tests use a
+fake agent and do not change store data. A live Twilio call is still required to
+validate recognition, pronunciation, phone-number eligibility, and latency.
+
+## Deploy to Google Cloud Run & Connect Vercel
+
+Use [Dockerfile](Dockerfile) to deploy a single-instance backend (`--workers 1`)
+with an HTTPS URL:
+
+1. Set your GCP project (with billing/credits linked) and enable the required APIs:
+   ```bash
+   gcloud config set project YOUR_PROJECT_ID
+   gcloud services enable \
+     run.googleapis.com \
+     cloudbuild.googleapis.com \
+     artifactregistry.googleapis.com \
+     iamcredentials.googleapis.com
+   ```
+2. Deploy the backend to Cloud Run (replace `asia-south1` with `us-central1` if preferred):
+   ```bash
+   gcloud run deploy kirana-backend \
+     --source . \
+     --region asia-south1 \
+     --memory 512Mi \
+     --max-instances 1 \
+     --min-instances 0 \
+     --no-cpu-throttling \
+     --allow-unauthenticated
+   ```
+3. Verify `/health` on the returned `https://...run.app` URL.
+4. [vercel.json](vercel.json) proxies `/api/*`, `/voice/*`, `/webhook/*`, `/webhooks/*`,
+   and `/health` from Vercel to the Cloud Run backend while serving `/`, `/customer`,
+   and `/owner` statically from `web/`.
