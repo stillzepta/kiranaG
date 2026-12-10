@@ -537,7 +537,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
           </div>
           <button type="button" class="btn-add-cart">+ Add to Cart</button>
         `;
-        card.querySelector('button').onclick = () => sendText(alt.name);
+        card.querySelector('button').onclick = () => { wrap.remove(); sendText(alt.name); };
         wrap.appendChild(card);
       });
 
@@ -545,7 +545,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       skipBtn.type = 'button';
       skipBtn.className = 'btn-skip';
       skipBtn.textContent = 'Skip item';
-      skipBtn.onclick = () => sendText('skip');
+      skipBtn.onclick = () => { wrap.remove(); sendText('skip'); };
       wrap.appendChild(skipBtn);
 
       box.appendChild(wrap);
@@ -561,8 +561,8 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         <button type="button" class="btn-skip">Cancel Cart</button>
       `;
       const [okBtn, cancelBtn] = wrap.querySelectorAll('button');
-      okBtn.onclick = () => sendText('Confirm');
-      cancelBtn.onclick = () => sendText('Cancel');
+      okBtn.onclick = () => { wrap.remove(); sendText('Confirm'); };
+      cancelBtn.onclick = () => { wrap.remove(); sendText('Cancel'); };
       box.appendChild(wrap);
       box.scrollTop = box.scrollHeight;
     }
@@ -660,12 +660,12 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const data = await res.json();
       addMsg(data.reply, 'bot');
 
-      latestQuote = data.provisional_bill || null;
+      latestQuote = data.provisional_bill || latestQuote;
       awaitingConf = Boolean(data.awaiting_confirmation);
-      if (data.bill) {
+      if (data.bill || data.cart_cancelled) {
         latestQuote = null;
         awaitingConf = false;
-        addPaymentOptions(data.bill);
+        if (data.bill) addPaymentOptions(data.bill);
       } else if (data.pending_substitute && data.pending_substitute.length) {
         addOptionCards(data.pending_substitute);
       } else if (awaitingConf && latestQuote) {

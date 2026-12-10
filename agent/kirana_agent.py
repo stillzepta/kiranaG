@@ -68,6 +68,13 @@ class KiranaAgent:
         lower=message.strip().lower()
         if re.search(r"\b(cancel|cancelled|radd)\b", lower):
             self._clear_cart(cid); return {"reply":"Order cancel kar diya. Kya order karna hai?","customer":customer,"cart_cancelled":True,"mcp_trace":trace}
+        if not cart and quote_id and re.fullmatch(r"(?:confirm(?: order)?|haan|yes|ok)[.!]?", lower):
+            receipt = await self.hub.call_tool(
+                "checkout_quote", {"quote_id": quote_id, "customer_id": cid, "items": []}, trace=trace
+            )
+            if receipt.get("success"):
+                return {"reply": receipt["receipt_text"], "bill": receipt, "customer": customer, "mcp_trace": trace}
+            return {"reply": "Yeh quote ab active nahi hai.", "customer": customer, "mcp_trace": trace}
         if cart and quote_id and quote_id != cart.quote_id: return {"reply":"Yeh quote ab active nahi hai. Naya order bataiye.","customer":customer,"mcp_trace":trace}
         if cart and re.match(r"^(haan|han|ha|yes|ok|okay|confirm|theek|thik|chalega)\b", lower):
             named=re.sub(r"^(haan|han|ha|yes|ok|okay|confirm(?: order)?|theek|thik|chalega)\b","",lower).strip(" ,.!?")
@@ -76,12 +83,23 @@ class KiranaAgent:
                 return {"reply":"Yeh item active quote mein nahi hai. Quote review karke confirm karein.","customer":customer,"quote":self._quote_info(cart),"mcp_trace":trace}
             return await self._checkout(customer,nick,cart,trace)
         if cart and re.search(r"\b(rehne do|skip|remove)\b", lower):
+            if cart.missing_items:
+                skipped = cart.missing_items.pop(0)
+                return await self._quote(customer, cart, trace, f"Theek hai, {skipped['requested_name']} skip kar diya.")
             cart.quote_items=[i for i in cart.quote_items if not ("biscuit" in lower and "biscuit" in i["name"].lower())]
             return await self._quote(customer,cart,trace,"Item hata diya.")
         if lower in ("cart","cart dikhao","show cart","bill phir se batao") and cart: return await self._quote(customer,cart,trace)
-        if lower in ("hello","hi","namaste","hey","suggest items") or "suggest" in lower:
+        if lower in ("hello","hi","namaste","hey"):
+            return {"reply": f"Namaste {nick}! 🙏 Bataiye aaj kya pack karna hai?", "customer": customer, "mcp_trace": trace}
+        if "suggest" in lower or "recommend" in lower:
             suggestions=(await self.hub.call_tool("get_customer_suggestions",{"customer_id":cid},trace=trace)).get("suggestions",[])
-            return {"reply":"Aapke in-stock past-order suggestions: "+", ".join(s["name"] for s in suggestions) if suggestions else "Abhi koi suggestion nahi hai.","suggestions":suggestions,"customer":customer,"mcp_trace":trace}
+            return {
+                "reply": "Aapke liye yeh in-stock suggestions hain:" if suggestions else "Abhi koi suggestion nahi hai.",
+                "suggestions": suggestions,
+                "pending_substitute": [{"requested_name": "Suggestions", "alternatives": suggestions[:3]}] if suggestions else [],
+                "customer": customer,
+                "mcp_trace": trace,
+            }
         parsed=parse_message(message)
         if self.deepseek.enabled:
             inv_names = [p["name"] for p in (await self.hub.call_tool("list_inventory", {}, trace=trace)).get("products", [])]
@@ -202,7 +220,7 @@ class KiranaAgent:
 
     async def _process_order(self, customer, items, trace, existing_cart=None):
         cid=customer["id"]; cart=existing_cart or PendingOrder(cid,customer["name"],cart_id=uuid.uuid4().hex)
-        missing=list(cart.missing_items) if existing_cart else []
+        missing=[]
         quote_items=list(cart.quote_items) if existing_cart else []
         notes=[]
         def _merge_item(new_it):
@@ -241,11 +259,22 @@ class KiranaAgent:
                 subs=await self.hub.call_tool("suggest_alternatives",{"product_id":pid,"quantity":item.quantity},trace=trace)
                 missing.append({"requested_name":avail.get("name",item.query),"product_id":pid,"qty":item.quantity,"current_stock":avail.get("current_stock",0),"alternatives":subs.get("alternatives",[])})
         cart.quote_items=quote_items[:]; cart.missing_items=missing
-        for m in missing:
-            if m["alternatives"] and not any(m["alternatives"][0]["id"] == qi["product_id"] for qi in cart.quote_items):
-                a=m["alternatives"][0]; _merge_item({"product_id":a["id"],"name":a["name"],"qty":m["qty"],"unit":a["unit"],"unit_price":a["price"],"unit_price_paise":a["price_paise"]})
-                notes.append(f"{m['requested_name']} available nahi hai; proposed {a['name']}")
-        cart.quote_items=quote_items[:]
+        if missing:
+            for m in missing:
+                notes.append(f"❌ *{m['requested_name']}* abhi available nahi hai. Neeche se similar option choose karein ya *'skip'* bolein:")
+            cart.quote_id = uuid.uuid4().hex
+            self._save_cart(cart)
+            self.pending_orders[cid] = cart
+            bill = await self.hub.call_tool("calculate_bill", {"items": cart.quote_items}, trace=trace) if cart.quote_items else {"items": [], "total": 0, "total_paise": 0}
+            return {
+                "reply": "\n".join(notes),
+                "customer": customer,
+                "quote": self._quote_info(cart),
+                "provisional_bill": bill,
+                "pending_substitute": cart.missing_items,
+                "awaiting_confirmation": False,
+                "mcp_trace": trace,
+            }
         self.pending_orders[cid]=cart
         return await self._quote(customer,cart,trace,"\n".join(notes))
 
@@ -257,7 +286,19 @@ class KiranaAgent:
 
     async def _checkout(self, customer, nick, cart, trace):
         bill=await self.hub.call_tool("checkout_quote",{"quote_id":cart.quote_id,"customer_id":customer["id"],"items":cart.quote_items},trace=trace)
-        if not bill.get("success"): return {"reply":"Stock ya price badal gaya. Quote refresh karke dobara confirm karein.","customer":customer,"quote":self._quote_info(cart),"pending_substitute":cart.missing_items,"mcp_trace":trace}
+        if not bill.get("success"):
+            stock_notes = [
+                f"{change['name']} (available: {change['stock']})"
+                for change in bill.get("changes", []) if change.get("reason") == "stock"
+            ]
+            reply = "Stock ya price badal gaya. Quote refresh karke dobara confirm karein."
+            if stock_notes:
+                reply += " " + ", ".join(stock_notes)
+            return {"reply": reply, "customer": customer, "quote": self._quote_info(cart),
+                    "pending_substitute": cart.missing_items, "mcp_trace": trace}
+        if bill.get("idempotent_replay"):
+            self._clear_cart(customer["id"], "completed")
+            return {"reply": bill["receipt_text"], "customer": customer, "bill": bill, "mcp_trace": trace}
         self._clear_cart(customer["id"],"completed"); low=(await self.hub.call_tool("get_low_stock_products",{},trace=trace)).get("low_stock_products",[]); ids=[p["id"] for p in low]
         drafts=(await self.hub.call_tool("draft_reorder_message",{"product_ids":ids},trace=trace)).get("drafts",[]) if ids else []
         return {"reply":f"Done {nick}!\n\n{bill['receipt_text']}","customer":customer,"bill":bill,"low_stock_alerts":low,"supplier_drafts":drafts,"mcp_trace":trace}
