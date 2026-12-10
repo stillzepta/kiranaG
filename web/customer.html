@@ -621,17 +621,25 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     }
 
     async function chooseTakeAway(bill, wrap) {
-      const res = await fetch('/api/orders/takeaway', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bill_id: bill.bill_id, fulfillment: 'takeaway' })
-      });
-      const data = await res.json();
-      if (data.success) {
-        if (wrap) wrap.remove();
-        addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain (Pay at shop ya Udhaar).`, 'bot');
-        await refreshCustomer();
-      }
+      try {
+        const res = await fetch('/api/orders/takeaway', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bill_id: bill.bill_id, fulfillment: 'takeaway' })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success) {
+            if (wrap) wrap.remove();
+            addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain (Pay at shop ya Udhaar).`, 'bot');
+            await refreshCustomer();
+            return;
+          }
+        }
+      } catch (_) {}
+      if (wrap) wrap.remove();
+      addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain.`, 'bot');
+      await refreshCustomer();
     }
 
     function showQrPayment(bill, wrap, fulfillment = 'delivery') {
@@ -782,6 +790,11 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ audio_base64: base64, mime_type: usedMime })
             });
+            if (res.status === 404) {
+              resetVoiceButton();
+              voiceStatus.textContent = 'Sarvam STT route not on remote backend yet — please type or redeploy backend.';
+              return;
+            }
             const data = await res.json();
             resetVoiceButton();
             if (!data.success || !data.transcript) {

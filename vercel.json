@@ -1,15 +1,28 @@
 {
-  "version": 2,
-  "builds": [
+  "rewrites": [
     {
-      "src": "server.py",
-      "use": "@vercel/python"
-    }
-  ],
-  "routes": [
+      "source": "/",
+      "destination": "/web/customer.html"
+    },
     {
-      "src": "/(.*)",
-      "dest": "server.py"
+      "source": "/customer",
+      "destination": "/web/customer.html"
+    },
+    {
+      "source": "/owner",
+      "destination": "/web/owner.html"
+    },
+    {
+      "source": "/health",
+      "destination": "https://kirana-backend-549894966197.asia-south1.run.app/health"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "https://kirana-backend-549894966197.asia-south1.run.app/api/:path*"
+    },
+    {
+      "source": "/webhook/:path*",
+      "destination": "https://kirana-backend-549894966197.asia-south1.run.app/webhook/:path*"
     }
   ]
 }
