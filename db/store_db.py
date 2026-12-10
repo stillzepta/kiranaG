@@ -7,6 +7,7 @@ import os
 import sqlite3
 import time
 import uuid
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -43,10 +44,16 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
     path = db_path or get_db_path()
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = get_connection(path)
+    with closing(get_connection(path)) as conn, conn:
+        _init_schema(conn, reset)
+    return path
+
+
+def _init_schema(conn: sqlite3.Connection, reset: bool) -> None:
     cur = conn.cursor()
     cur.executescript(
         """
+        BEGIN IMMEDIATE;
 
         CREATE TABLE IF NOT EXISTS suppliers (
             id TEXT PRIMARY KEY,
@@ -159,6 +166,7 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
             customer_id TEXT NOT NULL UNIQUE,
             status TEXT NOT NULL DEFAULT 'active',
             items_json TEXT NOT NULL DEFAULT '[]',
+            missing_items_json TEXT NOT NULL DEFAULT '[]',
             quote_id TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
             last_activity_at TEXT NOT NULL,
@@ -168,6 +176,10 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
         );
         """
     )
+
+    cart_cols = {row["name"] for row in cur.execute("PRAGMA table_info(carts)")}
+    if "missing_items_json" not in cart_cols:
+        cur.execute("ALTER TABLE carts ADD COLUMN missing_items_json TEXT NOT NULL DEFAULT '[]'")
 
     # Migrate databases created by the original rupee-valued schema.
     product_cols = {r["name"] for r in cur.execute("PRAGMA table_info(products)").fetchall()}
@@ -215,8 +227,6 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
     if existing == 0:
         _seed_data(cur)
 
-    conn.close()
-    return path
 
 
 def _seed_data(cur: sqlite3.Cursor) -> None:

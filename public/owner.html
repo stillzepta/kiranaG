@@ -179,6 +179,7 @@
     let activeTab = 'stock';
     let customer = '9876543210';
     let busy = false;
+    let refreshFailed = false;
     let audioContext = null;
     let soundEnabled = false;
     const seenNotifs = new Set();
@@ -292,9 +293,20 @@
     }
 
     async function request(url, body) {
-      const response = await fetch(url, body === undefined ? {cache: 'no-store'} : {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
-      });
+      let response;
+      try {
+        response = await fetch(url, body === undefined ? {cache: 'no-store'} : {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+        });
+      } catch {
+        throw new Error('Could not reach the shop. Try Refresh.');
+      }
+      if (response.status === 401 && url.startsWith('/api/owner/')) {
+        throw new Error('The shop server still requires owner sign-in. The Cloud Run service needs the latest backend update.');
+      }
+      if (response.status === 404 && url.startsWith('/api/owner/')) {
+        throw new Error('The owner data endpoint is missing. Check the shop server deployment.');
+      }
       if (!response.ok) throw new Error('Could not reach the shop. Try Refresh.');
       const data = await response.json();
       if (data.success === false || data.error) throw new Error(data.error || 'Could not save. Try again.');
@@ -318,6 +330,7 @@
 
     async function refresh(message = 'Shop details updated.') {
       state = await request('/api/owner/state?customer=' + encodeURIComponent(customer));
+      refreshFailed = false;
       updateOwnerSummary();
       render();
       status(message);
@@ -527,7 +540,7 @@
       byId('orderAlertBanner').hidden = true;
       await refresh('Alerts cleared.');
     }));
-    refresh().catch(error => status(error.message, true));
+    run(null, refresh);
     setInterval(async () => {
       if (busy) return;
       busy = true;
@@ -535,8 +548,11 @@
         state = await request('/api/owner/state?customer=' + encodeURIComponent(customer));
         updateOwnerSummary();
         if (!document.activeElement?.closest('textarea, input, dialog')) render();
-      } catch {
-        // Keep the last visible data. Refresh lets the owner retry immediately.
+        if (refreshFailed) status('Shop connection restored.');
+        refreshFailed = false;
+      } catch (error) {
+        refreshFailed = true;
+        status(error.message || 'Could not reach the shop. Try Refresh.', true);
       } finally {
         busy = false;
       }

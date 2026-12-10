@@ -18,22 +18,26 @@ with tempfile.TemporaryDirectory() as directory:
             response = client.post('/api/chat', json={'customer': customer, 'message': message, 'quote_id': quote_id})
             assert response.status_code == 200
             return response.json()
-        def state(): return client.get('/api/state').json()
+        def state(): return client.get('/api/owner/state').json()
         def order(): return chat('Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha.')
         def stock(s): return {p['id']: p['stock'] for p in s['inventory']}
         reset()
         assert 'Confirm Mom' not in client.get('/').text
         before = state(); quote = order(); q = quote['quote']
-        assert quote['provisional_bill']['total'] == 76 and "Mom's Magic" in quote['reply']
+        assert quote['provisional_bill']['total'] == 56 and "Mom's Magic" in quote['reply']
         assert stock(before) == stock(state()) and before['bills'] == state()['bills']
         mismatch = chat('Haan, Tiger de do', quote_id=q['quote_id'])
         assert mismatch.get('quote') and not mismatch.get('bill')
-        result = chat("Haan, Mom's Magic de do", quote_id=q['quote_id'])
+        assert client.get('/api/cart').json()['cart']['pending_substitute']
+        selected = chat("Haan, Mom's Magic de do", quote_id=mismatch['quote']['quote_id'])
+        q = selected['quote']
+        assert selected['provisional_bill']['total'] == 76 and selected['awaiting_confirmation']
+        result = chat('confirm', quote_id=q['quote_id'])
         assert result['bill']['total'] == 76
         retry = checkout_quote(q['quote_id'], result['customer']['id'], q['items'])
-        assert retry == result['bill']
+        assert retry['bill_id'] == result['bill']['bill_id'] and retry['idempotent_replay']
         duplicate = chat('confirm order', quote_id=q['quote_id'])
-        assert duplicate['bill'] == result['bill']
+        assert duplicate['bill']['bill_id'] == result['bill']['bill_id'] and duplicate['bill']['idempotent_replay']
         after = state(); assert stock(before)['prod_maggi'] - stock(after)['prod_maggi'] == 2
         assert len(after['bills']) == len(before['bills']) + 1
         reset(); q = order()['quote']
@@ -51,14 +55,14 @@ with tempfile.TemporaryDirectory() as directory:
         reset(); q = order()['quote']; chat('cancel', quote_id=q['quote_id'])
         assert not chat('haan', quote_id=q['quote_id']).get('bill')
         assert not chat('haan', customer='9811223344').get('bill')
-        reset(); q = order()['quote']; before = state()
+        reset(); order(); q = chat("Mom's Magic")['quote']; before = state()
         conn = get_connection(); conn.execute("UPDATE products SET price_paise = 2500 WHERE id = 'prod_moms_magic'"); conn.commit(); conn.close()
         changed = chat('haan', quote_id=q['quote_id'])
         assert changed['provisional_bill']['total'] == 81 and changed['quote']['quote_id'] != q['quote_id']
         assert stock(before) == stock(state()) and before['bills'] == state()['bills']
-        reset(); q = order()['quote']; before = state()
+        reset(); order(); q = chat("Mom's Magic")['quote']; before = state()
         conn = get_connection(); conn.execute("UPDATE products SET stock = 0 WHERE id = 'prod_moms_magic'"); conn.commit(); conn.close()
         changed = chat('haan', quote_id=q['quote_id'])
-        assert changed['provisional_bill']['total'] == 56 and 'stock' in changed['reply']
+        assert changed['provisional_bill']['total'] == 56 and 'stock' in changed['reply'].lower()
         assert len(state()['bills']) == len(before['bills']) and stock(state())['prod_maggi'] == stock(before)['prod_maggi']
         print('Confirmation, retry, cancellation, customer isolation, stock and price checks passed.')
