@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from agent.kirana_agent import KiranaAgent
 from agent.mcp_hub import MCPHub
-from db.store_db import init_db
+from db.store_db import get_connection, init_db, row_to_dict
 from whatsapp import whatsapp_router
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -62,9 +62,42 @@ def _push_notification(
         "payment_status": payment_status,
         "created_at": time.time(),
     }
-    owner_notifications.insert(0, notif)
-    del owner_notifications[30:]
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO owner_notifications
+        (id, kind, title, message, bill_id, amount, customer_name, payment_status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            notif["id"],
+            notif["kind"],
+            notif["title"],
+            notif["message"],
+            notif["bill_id"],
+            notif["amount"],
+            notif["customer_name"],
+            notif["payment_status"],
+            notif["created_at"],
+        ),
+    )
+    conn.commit()
+    conn.close()
     return notif
+
+
+def _list_notifications(limit: int = 30) -> list[dict]:
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM owner_notifications ORDER BY created_at DESC LIMIT ?", (limit,)
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def _list_all_customers() -> list[dict]:
+    conn = get_connection()
+    rows = conn.execute("SELECT * FROM customers ORDER BY created_at DESC").fetchall()
+    conn.close()
+    return [row_to_dict(r) for r in rows]
 
 
 async def _ensure_ready() -> None:
@@ -174,7 +207,8 @@ async def get_state(customer: str = "9876543210") -> dict:
         "mcp_servers": ["inventory", "billing", "customer_memory", "supplier"],
         "mcp_tools": hub.tools_metadata,
         "recent_mcp_traces": recent_mcp_traces,
-        "notifications": owner_notifications,
+        "notifications": _list_notifications(),
+        "all_customers": _list_all_customers(),
         "inventory": inv.get("products", []),
         "low_stock": low.get("low_stock_products", []),
         "bills": bills.get("bills", []),
@@ -318,7 +352,10 @@ async def pay_via_udhaar(req: PaymentOrderRequest) -> dict:
 
 @app.post("/api/notifications/clear")
 async def clear_notifications() -> dict:
-    owner_notifications.clear()
+    conn = get_connection()
+    conn.execute("DELETE FROM owner_notifications")
+    conn.commit()
+    conn.close()
     return {"cleared": True}
 
 

@@ -298,11 +298,19 @@
 
       if (activeTab === 'customers') {
         const profile = state.customer;
-        byId('customerList').innerHTML = profile ? `<article class="card"><h3>${escape(profile.name)}</h3>
+        const allCusts = state.all_customers || [];
+        const listHtml = allCusts.map(c => `
+          <button type="button" onclick="customer='${escape(c.phone)}'; byId('customerPhone').value='${escape(c.phone)}'; refresh();"
+            style="text-align:left;display:flex;justify-content:space-between;width:100%;margin-bottom:6px;">
+            <span><strong>${escape(c.name)}</strong> (${escape(c.phone)})</span>
+            <span>Udhaar: <strong>${money(c.udhaar_balance || 0)}</strong></span>
+          </button>`).join('');
+        const detailHtml = profile ? `<article class="card"><h3>${escape(profile.name)} · Udhaar: ${money(profile.udhaar_balance || 0)}</h3>
           ${state.customer_history.length ? `<ul>${state.customer_history.map(item =>
             `<li>${escape(item.product_name)} × ${escape(item.quantity)} · ${money(item.unit_price)}</li>`
           ).join('')}</ul>` : '<p>No purchases yet.</p>'}</article>`
-          : '<p class="card">No customer found with that phone number.</p>';
+          : '<p class="card">Select a customer above or enter a phone number.</p>';
+        byId('customerList').innerHTML = detailHtml + (allCusts.length ? `<div class="card"><h3>All Customers</h3>${listHtml}</div>` : '');
       }
 
       byId('traceList').innerHTML = (state.recent_mcp_traces || []).slice(0, 10).map(trace =>
