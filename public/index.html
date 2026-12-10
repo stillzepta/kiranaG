@@ -108,19 +108,21 @@
       align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
-      gap: 10px;
-      padding: 12px 20px;
-      background: var(--panel);
+      gap: 12px;
+      padding: 15px 24px;
+      background: linear-gradient(180deg, #132028 0%, var(--panel) 100%);
       border-bottom: 1px solid var(--border);
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 14px; }
     .brand-icon {
-      width: 38px; height: 38px; border-radius: 50%;
-      background: linear-gradient(135deg, #25d366, #128c7e);
-      display: grid; place-items: center; font-size: 19px;
+      width: 44px; height: 44px; border-radius: 14px;
+      background: linear-gradient(135deg, #25d366, #0d9488);
+      display: grid; place-items: center; font-size: 22px;
+      box-shadow: 0 6px 18px rgba(37, 211, 102, 0.25);
     }
-    .brand h1 { font-size: 16px; font-weight: 700; }
-    .brand p { font-size: 12px; color: var(--muted); }
+    .brand h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.2px; }
+    .brand p { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+    .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 5px; box-shadow: 0 0 8px var(--accent); }
     .nav-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .call-owner, .btn-voice {
       display: inline-flex;
@@ -167,7 +169,7 @@
     .layout {
       flex: 1;
       display: grid;
-      grid-template-columns: 1fr 400px;
+      grid-template-columns: 1fr 445px;
       overflow: hidden;
     }
     .chat-col {
@@ -176,50 +178,55 @@
       height: 100%;
       overflow: hidden;
       border-right: 1px solid var(--border);
+      background: radial-gradient(circle at 50% 10%, rgba(0, 168, 132, 0.06), transparent 65%);
     }
     .chat-messages {
       flex: 1;
       overflow-y: auto;
-      padding: 18px;
+      padding: 22px 24px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
     }
     .msg {
       max-width: 82%;
-      padding: 10px 14px;
-      border-radius: 10px;
-      font-size: 14px;
-      line-height: 1.45;
+      padding: 12px 16px;
+      border-radius: 16px;
+      font-size: 15px;
+      line-height: 1.5;
       white-space: pre-wrap;
       word-break: break-word;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
     }
-    .msg.user { align-self: flex-end; background: var(--wa-sent); border-bottom-right-radius: 2px; }
-    .msg.bot { align-self: flex-start; background: var(--wa-recv); border-bottom-left-radius: 2px; }
-    .msg-meta { font-size: 10px; color: var(--muted); margin-top: 4px; text-align: right; }
+    .msg.user { align-self: flex-end; background: var(--wa-sent); border-bottom-right-radius: 4px; }
+    .msg.bot { align-self: flex-start; background: var(--wa-recv); border: 1px solid rgba(255,255,255,0.05); border-bottom-left-radius: 4px; }
+    .msg-meta { font-size: 10.5px; color: var(--muted); margin-top: 5px; text-align: right; }
 
     /* Inline Shopping Option Cards inside chat */
     .option-cards {
       align-self: flex-start;
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
-      max-width: 90%;
+      gap: 10px;
+      max-width: 92%;
       margin-top: -2px;
     }
     .opt-card {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
-      width: 210px;
+      border-radius: 14px;
+      padding: 13px 15px;
+      width: 228px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 8px;
+      gap: 10px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+      transition: transform 0.15s ease, border-color 0.15s ease;
     }
-    .opt-card .opt-title { font-size: 13px; font-weight: 600; color: #fff; }
-    .opt-card .opt-sub { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+    .opt-card:hover { transform: translateY(-2px); border-color: var(--wa-teal); }
+    .opt-card .opt-title { font-size: 13.5px; font-weight: 600; color: #fff; }
+    .opt-card .opt-sub { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
     .btn-add-cart {
       background: var(--wa-teal);
       color: #0b141a;
@@ -356,7 +363,7 @@
     .chat-input {
       display: flex;
       gap: 10px;
-      padding: 12px 16px;
+      padding: 14px 20px;
       background: var(--panel);
       border-top: 1px solid var(--border);
     }
@@ -364,13 +371,14 @@
       flex: 1;
       min-width: 0;
       background: var(--panel-2);
-      border: none;
-      border-radius: 22px;
-      padding: 11px 16px;
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 24px;
+      padding: 13px 18px;
       color: #fff;
-      font-size: 14px;
+      font-size: 15px;
       outline: none;
     }
+    .chat-input input:focus { border-color: var(--wa-teal); }
     .voice-language {
       flex: 0 0 auto;
       width: 72px;
@@ -403,23 +411,24 @@
     .side-col {
       background: var(--panel);
       overflow-y: auto;
-      padding: 16px;
+      padding: 20px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 16px;
     }
     .card {
       background: var(--panel-2);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px;
+      border-radius: 16px;
+      padding: 16px 18px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
     }
     .card h3 {
-      font-size: 12px;
+      font-size: 13px;
       color: var(--accent);
-      margin-bottom: 10px;
+      margin-bottom: 12px;
       text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.6px;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -428,10 +437,10 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 13px;
-      padding: 7px 0;
+      font-size: 14px;
+      padding: 9px 0;
       border-bottom: 1px solid rgba(255,255,255,0.06);
-      gap: 8px;
+      gap: 10px;
     }
     .item-row:last-child { border-bottom: none; }
     .cart-total {
@@ -630,7 +639,7 @@
       <div class="brand-icon">🛒</div>
       <div>
         <h1>Local Kirana Store</h1>
-        <p>Type or speak your order in Hinglish</p>
+        <p><span class="status-dot"></span>Open Now • Type or speak your order in Hinglish</p>
       </div>
     </div>
     <div class="nav-actions">
