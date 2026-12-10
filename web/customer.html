@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sharma Kirana Store — Customer Chat</title>
+  <title>Sharma Kirana Store — Shop &amp; Chat</title>
   <style>
     :root {
       --bg: #0b141a;
@@ -12,11 +12,11 @@
       --border: #2a3942;
       --text: #e9edef;
       --muted: #8696a0;
-      --wa-green: #075e54;
       --wa-teal: #00a884;
       --wa-sent: #005c4b;
       --wa-recv: #202c33;
       --accent: #25d366;
+      --warn: #f59e0b;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -140,7 +140,7 @@
     .layout {
       flex: 1;
       display: grid;
-      grid-template-columns: 1fr 380px;
+      grid-template-columns: 1fr 400px;
       overflow: hidden;
     }
     @media (max-width: 900px) {
@@ -155,32 +155,6 @@
       overflow: hidden;
       border-right: 1px solid var(--border);
     }
-    .wa-banner {
-      background: var(--wa-green);
-      padding: 10px 18px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 13px;
-    }
-    .quick-prompts {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      padding: 10px 16px;
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
-    }
-    .chip {
-      font-size: 12px;
-      padding: 6px 11px;
-      border-radius: 16px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      color: var(--text);
-      cursor: pointer;
-    }
-    .chip:hover { border-color: var(--accent); }
     .chat-messages {
       flex: 1;
       overflow-y: auto;
@@ -190,7 +164,7 @@
       gap: 10px;
     }
     .msg {
-      max-width: 78%;
+      max-width: 82%;
       padding: 10px 14px;
       border-radius: 10px;
       font-size: 14px;
@@ -201,6 +175,50 @@
     .msg.user { align-self: flex-end; background: var(--wa-sent); border-bottom-right-radius: 2px; }
     .msg.bot { align-self: flex-start; background: var(--wa-recv); border-bottom-left-radius: 2px; }
     .msg-meta { font-size: 10px; color: var(--muted); margin-top: 4px; text-align: right; }
+
+    /* Inline Shopping Option Cards inside chat */
+    .option-cards {
+      align-self: flex-start;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      max-width: 90%;
+      margin-top: -2px;
+    }
+    .opt-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      width: 210px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .opt-card .opt-title { font-size: 13px; font-weight: 600; color: #fff; }
+    .opt-card .opt-sub { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+    .btn-add-cart {
+      background: var(--wa-teal);
+      color: #0b141a;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-add-cart:hover { filter: brightness(1.08); }
+    .btn-skip {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      align-self: center;
+    }
 
     .chat-input {
       display: flex;
@@ -229,6 +247,7 @@
       cursor: pointer;
     }
 
+    /* Right Shopping Sidebar */
     .side-col {
       background: var(--panel);
       overflow-y: auto;
@@ -240,18 +259,75 @@
     .card {
       background: var(--panel-2);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 14px;
+      border-radius: 12px;
+      padding: 14px;
     }
-    .card h3 { font-size: 13px; color: var(--accent); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.4px; }
+    .card h3 {
+      font-size: 12px;
+      color: var(--accent);
+      margin-bottom: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
     .item-row {
       display: flex;
       justify-content: space-between;
+      align-items: center;
       font-size: 13px;
-      padding: 6px 0;
+      padding: 7px 0;
       border-bottom: 1px solid rgba(255,255,255,0.06);
+      gap: 8px;
     }
     .item-row:last-child { border-bottom: none; }
+    .cart-total {
+      display: flex;
+      justify-content: space-between;
+      font-size: 15px;
+      font-weight: 700;
+      padding-top: 10px;
+      margin-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+    .cart-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .btn-checkout {
+      flex: 1;
+      background: var(--accent);
+      color: #0b141a;
+      border: none;
+      border-radius: 8px;
+      padding: 10px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .btn-cancel {
+      background: transparent;
+      color: #fca5a5;
+      border: 1px solid #7f1d1d;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn-mini-add {
+      background: #134e4a;
+      color: #5eead4;
+      border: 1px solid #0f766e;
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-mini-add:hover { background: var(--wa-teal); color: #0b141a; }
     .bill-box {
       background: #0b141a;
       border-radius: 8px;
@@ -269,13 +345,13 @@
     <form class="login-card" onsubmit="event.preventDefault(); submitLogin();">
       <div class="login-logo">🛒</div>
       <h2>Sharma Kirana Store</h2>
-      <p class="sub">Enter your WhatsApp / mobile number to start ordering</p>
+      <p class="sub">Enter your WhatsApp / mobile number to start shopping</p>
       <div class="login-field">
         <label for="phoneInput">Mobile Number</label>
         <input id="phoneInput" type="tel" placeholder="e.g. 9876543210" maxlength="15" autocomplete="tel" required />
       </div>
       <div class="login-err" id="loginErr"></div>
-      <button type="submit" class="btn-login">Continue to Order Chat →</button>
+      <button type="submit" class="btn-login">Continue to Store →</button>
       <div class="demo-hints">
         Regular demo accounts:
         <div class="demo-pills">
@@ -290,8 +366,8 @@
     <div class="brand">
       <div class="brand-icon">🛒</div>
       <div>
-        <h1>Sharma Kirana — Customer Chat</h1>
-        <p>Order in casual Hinglish • Remembers your usual items</p>
+        <h1>Sharma Kirana Store</h1>
+        <p>Chat in Hinglish or tap items to add to your cart</p>
       </div>
     </div>
     <div class="nav-actions">
@@ -308,16 +384,22 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       </div>
 
       <form class="chat-input" onsubmit="event.preventDefault(); sendMessage();">
-        <input id="msgInput" type="text" placeholder="Type Hinglish order... e.g. 2 Maggi, ek doodh..." autocomplete="off" />
+        <input id="msgInput" type="text" placeholder="Type order... e.g. 2 Maggi, ek doodh, aur pichli baar wala biscuit" autocomplete="off" />
         <button type="submit" class="btn-send">Send</button>
       </form>
     </div>
 
     <aside class="side-col">
       <div class="card">
-        <h3>🧠 Your Usual Items &amp; History</h3>
-        <div id="historyList" style="color:var(--muted);font-size:13px;">Sign in to see your history.</div>
+        <h3>🛍️ Your Cart <span id="cartCount" style="color:var(--muted);font-weight:500;">0 items</span></h3>
+        <div id="cartBox" style="color:var(--muted);font-size:13px;">Your cart is empty. Type an order or tap + Add below!</div>
       </div>
+
+      <div class="card">
+        <h3>🏪 Quick Add from Store</h3>
+        <div id="catalogBox" style="color:var(--muted);font-size:13px;">Loading store items...</div>
+      </div>
+
       <div class="card">
         <h3>🧾 Your Recent Bills</h3>
         <div id="myBills" style="color:var(--muted);font-size:13px;">Sign in to see your bills.</div>
@@ -327,6 +409,8 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
 
   <script>
     let activePhone = sessionStorage.getItem('kirana_phone') || '';
+    let latestQuote = null;
+    let awaitingConf = false;
 
     function quickLogin(phone) {
       document.getElementById('phoneInput').value = phone;
@@ -345,6 +429,8 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       activePhone = digits;
       sessionStorage.setItem('kirana_phone', activePhone);
       document.getElementById('loginOverlay').classList.add('hidden');
+      latestQuote = null;
+      awaitingConf = false;
       await refreshCustomer();
       const name = document.getElementById('userBadge').textContent.split(' • ')[0];
       document.getElementById('chatMessages').innerHTML =
@@ -354,6 +440,8 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
 
     function logout() {
       activePhone = '';
+      latestQuote = null;
+      awaitingConf = false;
       sessionStorage.removeItem('kirana_phone');
       document.getElementById('phoneInput').value = '';
       document.getElementById('loginErr').textContent = '';
@@ -373,20 +461,59 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       box.scrollTop = box.scrollHeight;
     }
 
-    function sendQuick(text) {
-      if (!activePhone) return;
-      document.getElementById('msgInput').value = text;
-      sendMessage();
+    function addOptionCards(pendingList) {
+      if (!pendingList || !pendingList.length) return;
+      const box = document.getElementById('chatMessages');
+      const first = pendingList[0];
+      const alts = first.alternatives || first.options || [];
+      if (!alts.length) return;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'option-cards';
+
+      alts.slice(0, 3).forEach(alt => {
+        const card = document.createElement('div');
+        card.className = 'opt-card';
+        card.innerHTML = `
+          <div>
+            <div class="opt-title">${alt.name}</div>
+            <div class="opt-sub"><span>₹${alt.price}</span><span>${alt.stock} in stock</span></div>
+          </div>
+          <button type="button" class="btn-add-cart">+ Add to Cart</button>
+        `;
+        card.querySelector('button').onclick = () => sendText(alt.name);
+        wrap.appendChild(card);
+      });
+
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'btn-skip';
+      skipBtn.textContent = 'Skip item';
+      skipBtn.onclick = () => sendText('skip');
+      wrap.appendChild(skipBtn);
+
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
     }
 
-    async function sendMessage() {
-      if (!activePhone) return;
-      const input = document.getElementById('msgInput');
-      const text = input.value.trim();
-      if (!text) return;
-      input.value = '';
-      addMsg(text, 'user');
+    function addConfirmBar(totalText) {
+      const box = document.getElementById('chatMessages');
+      const wrap = document.createElement('div');
+      wrap.className = 'option-cards';
+      wrap.innerHTML = `
+        <button type="button" class="btn-add-cart" style="padding:9px 16px;">✅ Confirm &amp; Place Order (${totalText})</button>
+        <button type="button" class="btn-skip">Cancel Cart</button>
+      `;
+      const [okBtn, cancelBtn] = wrap.querySelectorAll('button');
+      okBtn.onclick = () => sendText('Confirm');
+      cancelBtn.onclick = () => sendText('Cancel');
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+    }
 
+    async function sendText(text) {
+      if (!activePhone || !text.trim()) return;
+      addMsg(text, 'user');
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -394,7 +521,57 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       });
       const data = await res.json();
       addMsg(data.reply, 'bot');
+
+      latestQuote = data.provisional_bill || null;
+      awaitingConf = Boolean(data.awaiting_confirmation);
+      if (data.bill) {
+        latestQuote = null;
+        awaitingConf = false;
+      }
+
+      if (data.pending_substitute && data.pending_substitute.length) {
+        addOptionCards(data.pending_substitute);
+      } else if (awaitingConf && latestQuote) {
+        addConfirmBar(`₹${latestQuote.total}`);
+      }
+
       await refreshCustomer();
+    }
+
+    async function sendMessage() {
+      const input = document.getElementById('msgInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      await sendText(text);
+    }
+
+    function renderCart() {
+      const box = document.getElementById('cartBox');
+      const countEl = document.getElementById('cartCount');
+      const items = (latestQuote && latestQuote.items) ? latestQuote.items : [];
+      if (!items.length) {
+        countEl.textContent = '0 items';
+        box.innerHTML = '<span style="color:var(--muted)">Your cart is empty. Type an order or tap + Add below!</span>';
+        return;
+      }
+      const totalQty = items.reduce((s, i) => s + (i.qty || 1), 0);
+      countEl.textContent = `${totalQty} item${totalQty > 1 ? 's' : ''}`;
+
+      const rows = items.map(i => `
+        <div class="item-row">
+          <span>${i.name} × ${i.qty}</span>
+          <strong>₹${i.line_total}</strong>
+        </div>`).join('');
+
+      const actions = awaitingConf
+        ? `<div class="cart-actions">
+             <button class="btn-checkout" onclick="sendText('Confirm')">Place Order • ₹${latestQuote.total}</button>
+             <button class="btn-cancel" onclick="sendText('Cancel')">Cancel</button>
+           </div>`
+        : `<div style="margin-top:8px;font-size:12px;color:var(--warn);">Select an option in chat to finish your cart.</div>`;
+
+      box.innerHTML = `${rows}<div class="cart-total"><span>Total</span><span>₹${latestQuote.total}</span></div>${actions}`;
     }
 
     async function refreshCustomer() {
@@ -405,14 +582,17 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const displayName = cust ? cust.name : 'Guest';
       document.getElementById('userBadge').textContent = `${displayName} • ${activePhone}`;
 
-      const hist = state.customer_history || [];
-      document.getElementById('historyList').innerHTML = hist.length
-        ? hist.slice(0, 6).map(h => `
-            <div class="item-row">
-              <span>${h.product_name} × ${h.quantity}</span>
-              <strong>₹${h.unit_price}</strong>
-            </div>`).join('')
-        : 'No past purchases yet.';
+      renderCart();
+
+      const inStock = (state.inventory || []).filter(p => p.stock > 0).slice(0, 6);
+      document.getElementById('catalogBox').innerHTML = inStock.map(p => `
+        <div class="item-row">
+          <div>
+            <div style="font-weight:500;">${p.name}</div>
+            <div style="font-size:11px;color:var(--muted);">₹${p.price} • ${p.stock} left</div>
+          </div>
+          <button class="btn-mini-add" onclick="sendText('1 ' + ${JSON.stringify(p.name)})">+ Add</button>
+        </div>`).join('') || 'No items available.';
 
       const custId = cust?.id;
       const bills = (state.bills || []).filter(b => b.customer_id === custId);
