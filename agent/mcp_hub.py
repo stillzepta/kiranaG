@@ -39,9 +39,11 @@ class MCPHub:
         if self.connected:
             return
         python_exe = sys.executable
+        existing_pp = os.environ.get("PYTHONPATH", "")
+        pythonpath = f"{ROOT_DIR}{os.pathsep}{existing_pp}" if existing_pp else str(ROOT_DIR)
         env = {
             **os.environ,
-            "PYTHONPATH": str(ROOT_DIR),
+            "PYTHONPATH": pythonpath,
             "KIRANA_DB_PATH": str(Path(get_db_path()).resolve()),
         }
         for server_name, script_path in SERVER_SCRIPTS.items():

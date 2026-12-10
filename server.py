@@ -34,6 +34,7 @@ if _env_file.exists():
 hub = MCPHub()
 agent = KiranaAgent(hub)
 demo_lock = asyncio.Lock()
+recent_mcp_traces: list[dict] = []
 
 
 async def _ensure_ready() -> None:
