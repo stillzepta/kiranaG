@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Store Owner Dashboard — Sharma Kirana Store</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #0b1322;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --blue: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 24px;
+      background: var(--panel-2);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: linear-gradient(135deg, #38bdf8, #2563eb);
+      display: grid; place-items: center; font-size: 19px;
+    }
+    .brand h1 { font-size: 16px; font-weight: 700; }
+    .brand p { font-size: 12px; color: var(--muted); }
+    .actions { display: flex; align-items: center; gap: 10px; }
+    button, a.nav-btn, select {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    a.nav-btn.cust { border-color: var(--accent); color: #86efac; font-weight: 600; }
+    .btn-primary { background: #0284c7; border-color: #0284c7; font-weight: 600; }
+    .btn-sm { padding: 4px 10px; font-size: 12px; }
+    .btn-reset { color: #fca5a5; border-color: #7f1d1d; }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      padding: 16px 24px;
+    }
+    @media (max-width: 800px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .kpi .label { font-size: 12px; color: var(--muted); }
+    .kpi .val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-2);
+      overflow-x: auto;
+    }
+    .tab {
+      padding: 11px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      border: none;
+      background: transparent;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+    }
+    .tab.active { color: var(--blue); border-bottom-color: var(--blue); }
+    .badge {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 10px;
+      font-size: 11px;
+      margin-left: 5px;
+      background: #334155;
+      color: #fff;
+    }
+    .badge.danger { background: var(--danger); }
+    .badge.warn { background: var(--warn); color: #000; }
+    .badge.ok { background: var(--accent); color: #000; }
+
+    .content { padding: 18px 24px; flex: 1; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 12px; }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      background: var(--panel-2);
+      padding: 9px;
+      border-radius: 6px;
+      white-space: pre-wrap;
+      color: #cbd5e1;
+      overflow-x: auto;
+    }
+    .server-pill {
+      font-size: 11px; padding: 2px 7px; border-radius: 6px; font-weight: 600;
+    }
+    .server-pill.inventory { background: #0f766e; color: #ccfbf1; }
+    .server-pill.billing { background: #7e22ce; color: #f3e8ff; }
+    .server-pill.customer_memory { background: #b45309; color: #fef3c7; }
+    .server-pill.supplier { background: #be123c; color: #ffe4e6; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">📊</div>
+      <div>
+        <h1>Sharma Kirana — Store Owner Dashboard</h1>
+        <p>Live Inventory, Bills, Supplier Drafts &amp; 4-Server MCP Telemetry (auto-syncs every 2s)</p>
+      </div>
+    </div>
+    <div class="actions">
+      <a class="nav-btn cust" href="/customer" target="_blank">💬 Customer Chat ↗</a>
+      <button class="btn-reset" onclick="resetDemo()">Reset Demo</button>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><div class="label">Total Revenue</div><div class="val" id="kpiRev">₹0</div></div>
+    <div class="kpi"><div class="label">Bills Confirmed</div><div class="val" id="kpiBills">0</div></div>
+    <div class="kpi"><div class="label">Low / Out-of-Stock</div><div class="val" id="kpiLow" style="color:var(--danger);">0</div></div>
+    <div class="kpi"><div class="label">Supplier Drafts</div><div class="val" id="kpiDrafts" style="color:var(--warn);">0</div></div>
+  </section>
+
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('inventory', this)">Inventory <span class="badge danger" id="lowBadge">0</span></button>
+    <button class="tab" onclick="switchTab('bills', this)">Bills &amp; Orders <span class="badge" id="billBadge">0</span></button>
+    <button class="tab" onclick="switchTab('suppliers', this)">Supplier Drafts <span class="badge warn" id="draftBadge">0</span></button>
+    <button class="tab" onclick="switchTab('memory', this)">Customer Memory</button>
+    <button class="tab" onclick="switchTab('trace', this)">Live MCP Trace <span class="badge" id="traceBadge">0</span></button>
+  </div>
+
+  <div class="content" id="tabContent"></div>
+
+  <script>
+    let currentTab = 'inventory';
+    let state = null;
+    let selectedCust = '9876543210';
+
+    function switchTab(tab, el) {
+      currentTab = tab;
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      el.classList.add('active');
+      render();
+    }
+
+    async function refresh() {
+      // Avoid clobbering an active textarea edit on the suppliers tab
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl.tagName === 'TEXTAREA') return;
+
+      const res = await fetch(`/api/state?customer=${encodeURIComponent(selectedCust)}`);
+      state = await res.json();
+
+      const bills = state.bills || [];
+      const rev = bills.reduce((acc, b) => acc + (b.total || 0), 0);
+      const low = state.low_stock || [];
+      const drafts = state.drafts || [];
+      const traces = state.recent_mcp_traces || [];
+
+      document.getElementById('kpiRev').textContent = `₹${rev}`;
+      document.getElementById('kpiBills').textContent = bills.length;
+      document.getElementById('kpiLow').textContent = low.length;
+      document.getElementById('kpiDrafts').textContent = drafts.length;
+
+      document.getElementById('lowBadge').textContent = low.length;
+      document.getElementById('billBadge').textContent = bills.length;
+      document.getElementById('draftBadge').textContent = drafts.length;
+      document.getElementById('traceBadge').textContent = traces.length;
+      render();
+    }
+
+    async function restock(pid, delta) {
+      await fetch('/api/inventory/restock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ product_id: pid, delta })
+      });
+      await refresh();
+    }
+
+    async function generateDrafts() {
+      await fetch('/api/drafts/generate', { method: 'POST' });
+      await refresh();
+    }
+
+    async function saveDraft(draftId) {
+      const ta = document.getElementById(`draft-${draftId}`);
+      if (!ta) return;
+      await fetch(`/api/drafts/${draftId}/edit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message_text: ta.value })
+      });
+      ta.blur();
+      await refresh();
+    }
+
+    async function resetDemo() {
+      await fetch('/api/reset', { method: 'POST' });
+      await refresh();
+    }
+
+    function render() {
+      const el = document.getElementById('tabContent');
+      if (!state) return;
+
+      if (currentTab === 'inventory') {
+        const rows = state.inventory.map(p => {
+          let badge = `<span class="badge ok">${p.stock} ${p.unit}</span>`;
+          if (p.stock === 0) badge = `<span class="badge danger">OUT OF STOCK</span>`;
+          else if (p.stock <= p.low_stock_threshold) badge = `<span class="badge warn">LOW (${p.stock}/${p.low_stock_threshold})</span>`;
+          return `<tr>
+            <td><strong>${p.name}</strong><br><span style="font-size:11px;color:var(--muted)">${p.category} • ${p.brand}</span></td>
+            <td>₹${p.price}</td>
+            <td>${badge}</td>
+            <td><button class="btn-sm" onclick="restock('${p.id}', 10)">+10 Restock</button></td>
+          </tr>`;
+        }).join('');
+        el.innerHTML = `<div class="card"><table><thead><tr><th>Product</th><th>Price</th><th>Stock</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      } else if (currentTab === 'bills') {
+        el.innerHTML = (state.bills || []).map(b => `
+          <div class="card">
+            <div class="card-head">
+              <span>🧾 ${b.id} — ${b.customer_name || b.customer_id} <span style="font-size:11px;color:var(--muted)">(${b.checkout_id || 'seed'})</span></span>
+              <span style="color:var(--accent)">₹${b.total} (${b.payment_mode})</span>
+            </div>
+            <div class="mono">${(b.items_json || []).map(i => `${i.name} × ${i.qty} = ₹${i.line_total}`).join('\n')}</div>
+          </div>
+        `).join('') || '<div class="card">No bills yet.</div>';
+      } else if (currentTab === 'suppliers') {
+        const header = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <span style="font-size:13px;color:var(--muted)">Review and edit supplier reorder drafts (WhatsApp sending is outside MVP).</span>
+          <button class="btn-primary" onclick="generateDrafts()">+ Draft All Low-Stock</button>
+        </div>`;
+        const cards = (state.drafts || []).map(d => `
+          <div class="card">
+            <div class="card-head">
+              <span>📦 ${d.draft_id} • ${d.supplier_name} (${d.supplier_phone})</span>
+              <button class="btn-primary btn-sm" onclick="saveDraft('${d.draft_id}')">Save Draft</button>
+            </div>
+            <textarea id="draft-${d.draft_id}" rows="5" style="width:100%;background:var(--panel-2);color:#cbd5e1;border:1px solid var(--border);border-radius:6px;padding:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;">${d.message_text}</textarea>
+          </div>
+        `).join('');
+        el.innerHTML = header + (cards || '<div class="card">No reorder drafts yet.</div>');
+      } else if (currentTab === 'memory') {
+        const c = state.customer || {};
+        const hist = state.customer_history || [];
+        el.innerHTML = `
+          <div style="margin-bottom:12px;">
+            <label style="font-size:13px;color:var(--muted);">Inspect Customer: </label>
+            <select onchange="selectedCust=this.value; refresh();">
+              <option value="9876543210" ${selectedCust==='9876543210'?'selected':''}>Rahul Sharma (9876543210)</option>
+              <option value="9811223344" ${selectedCust==='9811223344'?'selected':''}>Priya Verma (9811223344)</option>
+            </select>
+          </div>
+          <div class="card">
+            <div class="card-head">🧠 ${c.name || ''} (${c.phone || ''})</div>
+            <div class="mono">${JSON.stringify(c.preferences || {}, null, 2)}</div>
+          </div>
+          <div class="card">
+            <div class="card-head">Purchase History</div>
+            <table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Bill</th></tr></thead><tbody>
+              ${hist.map(h => `<tr><td>${h.product_name}</td><td>${h.quantity}</td><td>₹${h.unit_price}</td><td>${h.bill_id || '-'}</td></tr>`).join('')}
+            </tbody></table>
+          </div>`;
+      } else if (currentTab === 'trace') {
+        const traces = state.recent_mcp_traces || [];
+        el.innerHTML = traces.map((t, i) => `
+          <div class="card">
+            <div class="card-head">
+              <div><span class="server-pill ${t.server}">${t.server}</span> &nbsp;<code>${t.tool}()</code></div>
+              <span style="font-size:12px;color:var(--muted)">${t.duration_ms} ms</span>
+            </div>
+            <div class="mono">Args: ${JSON.stringify(t.arguments)}\nResult: ${JSON.stringify(t.result, null, 2)}</div>
+          </div>
+        `).join('') || '<div class="card">No MCP calls recorded yet. Place an order in Customer Chat!</div>';
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>
