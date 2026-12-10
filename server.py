@@ -431,3 +431,59 @@ async def reset_demo() -> dict:
         recent_mcp_traces.clear()
         await sb.reset_cloud_demo()
         return {"reset": True}
+
+
+@app.post("/webhook/voice")
+async def voice_incoming() -> Response:
+    """Telephony incoming voice call webhook: greets caller and gathers Hinglish/English speech."""
+    twiml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Response>'
+        '<Gather input="speech" language="en-IN" speechTimeout="auto" action="/webhook/voice/gather" method="POST">'
+        '<Say language="en-IN">Namaste! Sharma Kirana Store mein aapka swagat hai. Bataiye aaj kya pack karna hai?</Say>'
+        '</Gather>'
+        '<Say language="en-IN">Koi awaaz nahi aayi. Phir se call kijiye. Dhanyavaad.</Say>'
+        '</Response>'
+    )
+    return Response(content=twiml, media_type="application/xml")
+
+
+@app.post("/webhook/voice/gather")
+async def voice_gather(request: Request) -> Response:
+    """Processes speech-to-text transcript through Kirana Agent + MCP tools and replies via TTS."""
+    await _ensure_ready()
+    raw_body = (await request.body()).decode("utf-8")
+    form = parse_qs(raw_body)
+    caller_raw = (form.get("From") or [""])[0]
+    speech = (form.get("SpeechResult") or [""])[0].strip()
+    caller = caller_raw.lstrip("+").strip()
+    customer_id = os.environ.get("DEMO_CUSTOMER", "").strip() or caller or "9876543210"
+
+    if not speech:
+        reply_text = "Maaf kijiye, sunai nahi diya. Kripya apna order dobara boliye."
+        done = False
+    else:
+        await sb.save_chat_message(customer_id, "user", f"📞 {speech}")
+        res = await agent.handle_message(customer_id, speech)
+        reply_text = res.get("reply", "Theek hai.")
+        await sb.save_chat_message(customer_id, "bot", reply_text)
+        bill = res.get("bill")
+        if bill and not bill.get("idempotent_replay"):
+            if bill.get("notification"):
+                await sb.save_notification(bill["notification"])
+            await sb.upsert_bill(bill, customer_id)
+        done = bool(bill or res.get("cart_cancelled"))
+
+    clean_tts = xml_escape(reply_text.replace("*", "").replace("🧾", "").replace("🧠", ""))
+    if done:
+        twiml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Say language="en-IN">{clean_tts}</Say><Hangup/></Response>'
+    else:
+        twiml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Response>'
+            '<Gather input="speech" language="en-IN" speechTimeout="auto" action="/webhook/voice/gather" method="POST">'
+            f'<Say language="en-IN">{clean_tts}</Say>'
+            '</Gather>'
+            '</Response>'
+        )
+    return Response(content=twiml, media_type="application/xml")

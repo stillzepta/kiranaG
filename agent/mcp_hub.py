@@ -52,12 +52,20 @@ class MCPHub:
         async with self._lock:
             if self.connected:
                 return
+            if os.environ.get("VERCEL") or os.environ.get("KIRANA_INPROCESS_MCP"):
+                self._connect_inprocess()
+                self.mode = "inprocess"
+                self.connected = True
+                return
             try:
                 await self._connect_stdio()
                 self.mode = "stdio"
                 self.connected = True
-            except Exception:
-                await self._stack.aclose()
+            except BaseException:
+                try:
+                    await self._stack.aclose()
+                except BaseException:
+                    pass
                 self._stack = AsyncExitStack()
                 self.sessions.clear()
                 self.tool_to_server.clear()
