@@ -88,8 +88,99 @@ class KiranaAgent:
             if ai and ai.get("intent")=="order":
                 parsed.items=[ParsedItem(raw=i.get("raw",i.get("query","")),query=i.get("query",""),quantity=int(i.get("quantity",1)),is_memory_ref=bool(i.get("is_memory_ref"))) for i in ai.get("items",[])]
                 parsed.intent="order"
+        if parsed.intent == "availability_check":
+            return await self._handle_availability(customer, nick, parsed.items, trace)
         if parsed.intent!="order": return {"reply":f"Maaf kijiye {nick}, item aur quantity bataiye.","customer":customer,"mcp_trace":trace}
         return await self._process_order(customer,parsed.items,trace,existing_cart=cart)
+
+    @staticmethod
+    def _infer_categories(query: str) -> set[str]:
+        q = query.lower()
+        cats = set()
+        if any(w in q for w in ("biscuit", "biskut", "cookie", "choco", "chocos", "chocolate", "oreo", "cream", "snack")):
+            cats.add("biscuits")
+        if any(w in q for w in ("doodh", "milk", "butter", "makkhan", "paneer", "curd", "dahi")):
+            cats.add("dairy")
+        if any(w in q for w in ("maggi", "noodle", "ramen", "pasta")):
+            cats.add("noodles")
+        if any(w in q for w in ("chai", "tea", "coffee")):
+            cats.add("tea_coffee")
+        if any(w in q for w in ("coke", "cola", "drink", "juice", "pepsi", "chocolate")):
+            cats.add("beverages")
+        if any(w in q for w in ("bread", "roti", "bun")):
+            cats.add("bread")
+        if any(w in q for w in ("atta", "sugar", "cheeni", "rice", "dal")):
+            cats.add("staples")
+        return cats
+
+    async def _recommend_similar_from_history(self, cid: str, query: str, min_qty: int, trace: list) -> list[dict]:
+        hist_res = await self.hub.call_tool("get_purchase_history", {"customer_id": cid, "limit": 20}, trace=trace)
+        inv_res = await self.hub.call_tool("list_inventory", {}, trace=trace)
+        used_ids = {p["product_id"] for p in hist_res.get("purchases", [])}
+        target_cats = self._infer_categories(query)
+
+        in_stock = [p for p in inv_res.get("products", []) if p["stock"] >= min_qty]
+        def _score(p: dict) -> tuple[int, int, int]:
+            is_used = 1 if p["id"] in used_ids else 0
+            is_sim = 1 if (not target_cats or p["category"] in target_cats) else 0
+            # Prioritize: (used + similar) > similar > used
+            return (is_used + is_sim * 2 if (is_used and is_sim) else (2 if is_sim else (1 if is_used else 0)), is_used, p["stock"])
+
+        if target_cats:
+            filtered = [p for p in in_stock if p["category"] in target_cats]
+            candidates = filtered or [p for p in in_stock if p["id"] in used_ids] or in_stock
+        else:
+            candidates = [p for p in in_stock if p["id"] in used_ids] or in_stock
+
+        candidates.sort(key=_score, reverse=True)
+        for c in candidates:
+            c["used_before"] = c["id"] in used_ids
+        return candidates[:3]
+
+    async def _handle_availability(self, customer, nick: str, items: list[ParsedItem], trace: list) -> dict[str, Any]:
+        cid = customer["id"]
+        item = items[0]
+        search = await self.hub.call_tool("search_product", {"query": item.query}, trace=trace)
+        matches = search.get("matches", [])
+        in_stock_matches = [m for m in matches if m["stock"] >= item.quantity]
+
+        if in_stock_matches and not (search.get("ambiguous") and len(in_stock_matches) > 1):
+            p = in_stock_matches[0]
+            return {
+                "reply": f"Haan {nick}! **{p['name']}** available hai — ₹{p['price']:.0f} ({p['stock']} {p['unit']}s stock mein hain). Cart mein add karun?",
+                "customer": customer,
+                "pending_substitute": [{"requested_name": p["name"], "alternatives": [p]}],
+                "mcp_trace": trace,
+            }
+
+        if search.get("ambiguous") and len(in_stock_matches) > 1:
+            return {
+                "reply": f"Haan {nick}, yeh options stock mein available hain — kaunsa add karun?",
+                "customer": customer,
+                "pending_substitute": [{"requested_name": item.raw, "alternatives": in_stock_matches[:3]}],
+                "mcp_trace": trace,
+            }
+
+        # Unavailable (not in catalog or 0 stock) -> recommend what customer has used + is in stock + similar!
+        recs = await self._recommend_similar_from_history(cid, item.query, item.quantity, trace)
+        if recs:
+            used_recs = [r for r in recs if r.get("used_before")]
+            note = (
+                f"Maaf kijiye {nick}, '{item.query}' abhi available nahi hai.\n"
+                + ("🧠 Aapne pehle yeh use kiya hai aur abhi stock mein similar hai:" if used_recs else "💡 Uski jagah yeh similar options abhi stock mein hain:")
+            )
+            return {
+                "reply": note,
+                "customer": customer,
+                "pending_substitute": [{"requested_name": item.raw, "alternatives": recs}],
+                "mcp_trace": trace,
+            }
+
+        return {
+            "reply": f"Maaf kijiye {nick}, '{item.query}' abhi store mein available nahi hai.",
+            "customer": customer,
+            "mcp_trace": trace,
+        }
 
     async def _process_order(self, customer, items, trace, existing_cart=None):
         cid=customer["id"]; cart=existing_cart or PendingOrder(cid,customer["name"],cart_id=uuid.uuid4().hex)
@@ -110,9 +201,20 @@ class KiranaAgent:
                 pid=recalled["recalled_item"]["product_id"]; notes.append(f"🧠 Pichli baar wala: {recalled['recalled_item']['product_name']}")
             if not pid:
                 search=await self.hub.call_tool("search_product",{"query":item.query},trace=trace); matches=search.get("matches",[])
-                if not matches: return {"reply":f"{item.raw} catalog mein nahi mila.","customer":customer,"mcp_trace":trace}
+                if not matches:
+                    recs = await self._recommend_similar_from_history(cid, item.query, item.quantity, trace)
+                    if recs:
+                        used_recs = [r for r in recs if r.get("used_before")]
+                        msg = (
+                            f"'{item.raw}' store mein available nahi hai.\n"
+                            + ("🧠 Aapne pehle yeh use kiya hai aur abhi stock mein similar hai:" if used_recs else "💡 Uski jagah yeh similar options stock mein hain:")
+                        )
+                        return {"reply": msg, "customer": customer, "pending_substitute": [{"requested_name": item.raw, "alternatives": recs}], "mcp_trace": trace}
+                    return {"reply":f"{item.raw} catalog mein nahi mila.","customer":customer,"mcp_trace":trace}
                 stocked=[m for m in matches if m["stock"]>=item.quantity]
-                if search.get("ambiguous") and len(stocked)!=1: return {"reply":"Kaunsa variant chahiye? "+", ".join(m["name"] for m in matches),"customer":customer,"mcp_trace":trace}
+                if search.get("ambiguous") and len(stocked)!=1:
+                    opts = stocked[:3] if stocked else matches[:3]
+                    return {"reply":"Kaunsa option chahiye? Neeche se choose karein:","customer":customer,"pending_substitute":[{"requested_name":item.raw,"alternatives":opts}],"mcp_trace":trace}
                 pid=(stocked or matches)[0]["id"]
             avail=await self.hub.call_tool("check_availability",{"product_id":pid,"quantity":item.quantity},trace=trace)
             if avail.get("available"):

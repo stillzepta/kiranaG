@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -35,15 +36,18 @@ def search_product(query: str) -> dict:
         score = 0
         if q == name_l or q in aliases:
             score = 100
-        elif any(q in a or a in q for a in aliases):
+        elif any(
+            (len(q) >= 3 and q in a) or re.search(rf"\b{re.escape(a)}\b", q)
+            for a in aliases
+        ):
             score = 80
-        elif q in name_l or q in brand_l or q in cat_l:
+        elif (len(q) >= 3 and (q in name_l or q in brand_l or q in cat_l)) or re.search(rf"\b{re.escape(brand_l)}\b", q):
             score = 60
         else:
-            q_tokens = set(q.split())
-            text_tokens = set((name_l + " " + " ".join(aliases) + " " + cat_l).split())
+            q_tokens = set(re.findall(r"[a-z0-9]+", q))
+            text_tokens = set(re.findall(r"[a-z0-9]+", name_l + " " + " ".join(aliases) + " " + cat_l))
             overlap = q_tokens & text_tokens
-            if overlap:
+            if overlap and (len(q_tokens) == 1 or len(overlap) == len(q_tokens)):
                 score = 40 + len(overlap) * 10
 
         if score > 0:

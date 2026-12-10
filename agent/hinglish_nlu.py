@@ -55,6 +55,10 @@ FILLER_PHRASES = (
     "bhai",
     "uncle",
     "ji",
+    "hi",
+    "hello",
+    "hey",
+    "namaste",
     "please",
     "pls",
     "zara",
@@ -71,6 +75,29 @@ FILLER_PHRASES = (
     "le aana",
     "kar do",
     "batao",
+    "hai kya",
+    "h kya",
+    "available hai kya",
+    "available hai",
+    "stock mein hai",
+    "milega kya",
+    "mil jayega",
+    "milega",
+    "do you have",
+    "is there",
+    "have you got",
+)
+
+AVAILABILITY_MARKERS = (
+    "hai kya",
+    "h kya",
+    "available hai",
+    "stock mein",
+    "milega",
+    "mil jayega",
+    "do you have",
+    "is there",
+    "have you got",
 )
 
 UNIT_WORDS = (
@@ -177,10 +204,17 @@ def parse_message(
     ):
         return ParsedIntent(intent="history_check", raw_text=raw)
 
-    # 8. Parse casual Hinglish order
+    # 7. Availability question vs Order
+    is_avail_q = any(m in lower for m in AVAILABILITY_MARKERS) or (
+        raw.endswith("?") and not any(w in lower for w in ("de do", "dedo", "pack", "bhej do", "chahiye"))
+    )
     items = extract_order_items(raw)
     if items:
-        return ParsedIntent(intent="order", items=items, raw_text=raw)
+        return ParsedIntent(
+            intent="availability_check" if is_avail_q else "order",
+            items=items,
+            raw_text=raw,
+        )
 
     return ParsedIntent(intent="unknown", raw_text=raw)
 
