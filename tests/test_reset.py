@@ -56,8 +56,8 @@ with tempfile.TemporaryDirectory() as directory:
             assert item.is_memory_ref and item.quantity == 1
         reset()
         conn = get_connection()
-        conn.execute("INSERT INTO bills VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", ('LATEST', 'cust_rahul', '[]', 0, 0, 0, 'cash', 'confirmed', '2099-01-01'))
-        conn.execute("INSERT INTO customer_purchases (customer_id,bill_id,product_id,product_name,category,quantity,unit_price,purchased_at) VALUES (?,?,?,?,?,?,?,?)", ('cust_rahul','LATEST','prod_marie','Britannia Marie Gold Biscuit (120g)','biscuits',1,25,'2099-01-01'))
+        conn.execute("INSERT INTO bills (id,customer_id,items_json,subtotal_paise,discount_paise,total_paise,payment_mode,status,created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", ('LATEST', 'cust_rahul', '[]', 0, 0, 0, 'cash', 'confirmed', '2099-01-01'))
+        conn.execute("INSERT INTO customer_purchases (customer_id,bill_id,product_id,product_name,category,quantity,unit_price_paise,purchased_at) VALUES (?,?,?,?,?,?,?,?)", ('cust_rahul','LATEST','prod_marie','Britannia Marie Gold Biscuit (120g)','biscuits',1,2500,'2099-01-01'))
         conn.execute("UPDATE products SET stock = 0 WHERE id = 'prod_marie'")
         conn.commit(); conn.close()
         before = client.get('/api/state').json()
@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert [(p['id'],p['stock']) for p in before['inventory']] == [(p['id'],p['stock']) for p in after['inventory']]
         assert before['bills'] == after['bills']
         conn = get_connection()
-        conn.execute("INSERT INTO customer_purchases (customer_id,bill_id,product_id,product_name,category,quantity,unit_price,purchased_at) VALUES (?,?,?,?,?,?,?,?)", ('cust_rahul','LATEST','prod_moms_magic',"Sunfeast Mom's Magic Cashew & Butter (75g)",'biscuits',1,20,'2099-01-01'))
+        conn.execute("INSERT INTO customer_purchases (customer_id,bill_id,product_id,product_name,category,quantity,unit_price_paise,purchased_at) VALUES (?,?,?,?,?,?,?,?)", ('cust_rahul','LATEST','prod_moms_magic',"Sunfeast Mom's Magic Cashew & Butter (75g)",'biscuits',1,2000,'2099-01-01'))
         conn.commit(); conn.close()
         result = client.post('/api/chat', json={'customer':'9876543210','message':'2 Maggi, last time wala biscuit'}).json()
         assert result.get('clarification_required') and 'Marie Gold' in result['reply'] and "Mom's Magic" in result['reply']

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -66,6 +67,11 @@ def _build_receipt(
 def calculate_bill(items: list[dict], discount_paise: int = 0) -> dict:
     """Calculate itemized quote from catalog prices in integer paise (aggregates duplicates, validates qty)."""
     init_db()
+    with closing(get_connection()) as conn:
+        return _calculate_bill(conn, items, discount_paise)
+
+
+def _calculate_bill(conn, items: list[dict], discount_paise: int = 0) -> dict:
     agg, err = _aggregate_items(items)
     if err:
         return {"valid": False, "error": err}
@@ -73,7 +79,6 @@ def calculate_bill(items: list[dict], discount_paise: int = 0) -> dict:
     if discount_paise < 0:
         return {"valid": False, "error": "Discount cannot be negative"}
 
-    conn = get_connection()
     lines = []
     subtotal_paise = 0
 
@@ -85,10 +90,8 @@ def calculate_bill(items: list[dict], discount_paise: int = 0) -> dict:
             (pid,),
         ).fetchone()
         if not row:
-            conn.close()
             return {"valid": False, "error": f"Product '{pid}' not found in catalog"}
         if row["stock"] < qty:
-            conn.close()
             return {
                 "valid": False,
                 "error_code": "insufficient_stock",
@@ -113,7 +116,6 @@ def calculate_bill(items: list[dict], discount_paise: int = 0) -> dict:
             }
         )
 
-    conn.close()
     total_paise = max(0, subtotal_paise - int(discount_paise))
     return {
         "valid": True,
@@ -142,29 +144,35 @@ def checkout_quote(quote_id: str, customer_id: str, items: list[dict]) -> dict:
             return json.loads(existing["receipt_json"])
         if not items or not quote_id:
             return {"success": False, "error": "Empty quote"}
-        grouped = {}
+        grouped, error = _aggregate_items(items)
+        if error:
+            return {"success": False, "error": error}
+
+        quoted_prices = {}
         for item in items:
-            pid, qty = item.get("product_id"), int(item.get("qty", 0))
-            if not pid or qty <= 0:
-                return {"success": False, "error": "Invalid quote item"}
-            if pid in grouped and grouped[pid]["unit_price"] != item["unit_price"]:
+            pid = item["product_id"]
+            price = item.get("unit_price_paise")
+            if type(price) is not int or price < 0:
+                return {"success": False, "error": f"Invalid quoted price for {pid}"}
+            if quoted_prices.setdefault(pid, price) != price:
                 return {"success": False, "error": "Conflicting quoted prices"}
-            if pid not in grouped:
-                grouped[pid] = dict(item, qty=qty)
-            else:
-                grouped[pid]["qty"] += qty
-        changes = []
-        for pid, item in grouped.items():
-            row = conn.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
-            if not row:
-                changes.append({"product_id": pid, "reason": "product unavailable"})
-            elif row["stock"] < item["qty"]:
-                changes.append({"product_id": pid, "name": row["name"], "reason": "stock", "stock": row["stock"], "requested": item["qty"]})
-            elif float(row["price"]) != float(item["unit_price"]):
-                changes.append({"product_id": pid, "name": row["name"], "reason": "price", "old_price": item["unit_price"], "price": row["price"]})
+
+        quote = _calculate_bill(conn, grouped)
+        if not quote.get("valid"):
+            pid = quote.get("product_id")
+            if pid:
+                return {"success": False, "changes": [{"product_id": pid, "reason": "stock"}]}
+            return {"success": False, "error": quote["error"]}
+        lines = quote["items"]
+        changes = [
+            {"product_id": line["product_id"], "reason": "price", "name": line["name"]}
+            for line in lines
+            if line["unit_price_paise"] != quoted_prices[line["product_id"]]
+        ]
         if changes:
             return {"success": False, "changes": changes}
-        lines, total = _compute_lines(list(grouped.values()), conn)
+        total = quote["total"]
+        total_paise = quote["total_paise"]
         count = conn.execute("SELECT COUNT(*) FROM bills").fetchone()[0]
         while conn.execute("SELECT 1 FROM bills WHERE id = ?", (f"BILL-{1001 + count}",)).fetchone():
             count += 1
@@ -173,8 +181,15 @@ def checkout_quote(quote_id: str, customer_id: str, items: list[dict]) -> dict:
         customer = conn.execute("SELECT name FROM customers WHERE id = ?", (customer_id,)).fetchone()
         if not customer:
             return {"success": False, "error": "Customer not found"}
-        conn.execute("INSERT INTO bills VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     (bill_id, customer_id, json.dumps(lines), total, 0, total, "UPI/Cash", "confirmed", now))
+        receipt = _build_receipt(bill_id, customer["name"], lines, total_paise, 0, total_paise, "UPI/Cash")
+        conn.execute(
+            """INSERT INTO bills
+               (id, checkout_id, customer_id, items_json, subtotal_paise, discount_paise,
+                total_paise, payment_mode, status, receipt_text, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (bill_id, quote_id, customer_id, json.dumps(lines), total_paise, 0,
+             total_paise, "UPI/Cash", "confirmed", receipt, now),
+        )
         low_ids = []
         for line in lines:
             conn.execute("UPDATE products SET stock = stock - ? WHERE id = ?", (line["qty"], line["product_id"]))
@@ -182,15 +197,12 @@ def checkout_quote(quote_id: str, customer_id: str, items: list[dict]) -> dict:
             if product["stock"] <= product["low_stock_threshold"]:
                 low_ids.append(line["product_id"])
             conn.execute("""INSERT INTO customer_purchases
-                (customer_id, bill_id, product_id, product_name, category, quantity, unit_price, purchased_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (customer_id, bill_id, line["product_id"], product["name"], product["category"], line["qty"], line["unit_price"], now))
-        receipt_lines = [f"🧾 *Sharma Kirana Store — {bill_id}*", f"Customer: {customer['name']}", ""]
-        receipt_lines += [f"{i}. {line['name']} × {line['qty']} = ₹{line['line_total']:.0f}" for i, line in enumerate(lines, 1)]
-        receipt_lines += ["", f"*Total: ₹{total:.0f}* (UPI/Cash)"]
+                (customer_id, bill_id, product_id, product_name, category, quantity, unit_price_paise, purchased_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (customer_id, bill_id, line["product_id"], product["name"], product["category"], line["qty"], line["unit_price_paise"], now))
         result = {"success": True, "quote_id": quote_id, "bill_id": bill_id, "customer_id": customer_id,
                   "customer_name": customer["name"], "items": lines, "subtotal": total, "discount": 0,
-                  "total": total, "payment_mode": "UPI/Cash", "created_at": now,
-                  "receipt_text": "\n".join(receipt_lines), "low_stock_ids": low_ids}
+                  "total": total, "total_paise": total_paise, "payment_mode": "UPI/Cash", "created_at": now,
+                  "receipt_text": receipt, "low_stock_ids": low_ids}
         conn.execute("INSERT INTO checkout_receipts VALUES (?, ?, ?)", (quote_id, customer_id, json.dumps(result)))
         conn.commit()
         return result

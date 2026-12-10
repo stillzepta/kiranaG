@@ -123,19 +123,23 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
         """
     )
 
-    # This database is the demo store. Reset its data in one transaction so
-    # connected MCP servers never observe a partially recreated database.
-    if reset:
-        for table in ("checkout_receipts", "customer_purchases", "bills", "supplier_drafts", "products", "customers", "suppliers"):
-            cur.execute(f"DELETE FROM {table}")
-        cur.execute("DELETE FROM sqlite_sequence WHERE name = 'customer_purchases'")
+    try:
+        cur.execute("BEGIN IMMEDIATE")
+        # This database is the demo store. Reset its data in one transaction so
+        # connected MCP servers never observe a partially recreated database.
+        if reset:
+            for table in ("checkout_receipts", "customer_purchases", "bills", "supplier_drafts", "products", "customers", "suppliers"):
+                cur.execute(f"DELETE FROM {table}")
+            cur.execute("DELETE FROM sqlite_sequence WHERE name = 'customer_purchases'")
 
-    # Seed only if empty
-    existing = cur.execute("SELECT COUNT(*) FROM products").fetchone()[0]
-    if existing == 0:
-        _seed_data(cur)
+        # Seed only if empty
+        existing = cur.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        if existing == 0:
+            _seed_data(cur)
 
-    conn.close()
+        conn.commit()
+    finally:
+        conn.close()
     return path
 
 
@@ -178,7 +182,7 @@ def _seed_data(cur: sqlite3.Cursor) -> None:
             "Nestle",
             "noodles",
             "packet",
-            14.0,
+            1400,
             8,
             6,
             json.dumps(["maggi", "maggie", "masala maggi", "noodles", "2 minute noodles"]),

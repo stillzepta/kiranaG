@@ -41,11 +41,18 @@ with tempfile.TemporaryDirectory() as directory:
         assert removed['provisional_bill']['total'] == 56 and removed['quote']['quote_id'] != q['quote_id']
         assert len(state()['bills']) == 1
         assert chat('haan', quote_id=removed['quote']['quote_id'])['bill']['total'] == 56
+        reset(); q = order()['quote']
+        changed_option = chat('Marie Gold', quote_id=q['quote_id'])
+        updated_quote = changed_option['quote']
+        assert updated_quote['quote_id'] != q['quote_id']
+        assert any(item['product_id'] == 'prod_marie' for item in updated_quote['items'])
+        assert len(state()['bills']) == 1
+        assert chat('confirm', quote_id=updated_quote['quote_id'])['bill']['total'] == 81
         reset(); q = order()['quote']; chat('cancel', quote_id=q['quote_id'])
         assert not chat('haan', quote_id=q['quote_id']).get('bill')
         assert not chat('haan', customer='9811223344').get('bill')
         reset(); q = order()['quote']; before = state()
-        conn = get_connection(); conn.execute("UPDATE products SET price = 25 WHERE id = 'prod_moms_magic'"); conn.commit(); conn.close()
+        conn = get_connection(); conn.execute("UPDATE products SET price_paise = 2500 WHERE id = 'prod_moms_magic'"); conn.commit(); conn.close()
         changed = chat('haan', quote_id=q['quote_id'])
         assert changed['provisional_bill']['total'] == 81 and changed['quote']['quote_id'] != q['quote_id']
         assert stock(before) == stock(state()) and before['bills'] == state()['bills']
