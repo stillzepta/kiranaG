@@ -1,20 +1,20 @@
 {
   "mcpServers": {
     "kirana-inventory": {
-      "command": "/Users/deeprajsharma/kiranaG/.venv/bin/python",
-      "args": ["/Users/deeprajsharma/kiranaG/mcp_servers/inventory_server.py"]
+      "command": "python3",
+      "args": ["mcp_servers/inventory_server.py"]
     },
     "kirana-billing": {
-      "command": "/Users/deeprajsharma/kiranaG/.venv/bin/python",
-      "args": ["/Users/deeprajsharma/kiranaG/mcp_servers/billing_server.py"]
+      "command": "python3",
+      "args": ["mcp_servers/billing_server.py"]
     },
     "kirana-customer-memory": {
-      "command": "/Users/deeprajsharma/kiranaG/.venv/bin/python",
-      "args": ["/Users/deeprajsharma/kiranaG/mcp_servers/customer_memory_server.py"]
+      "command": "python3",
+      "args": ["mcp_servers/customer_memory_server.py"]
     },
     "kirana-supplier": {
-      "command": "/Users/deeprajsharma/kiranaG/.venv/bin/python",
-      "args": ["/Users/deeprajsharma/kiranaG/mcp_servers/supplier_server.py"]
+      "command": "python3",
+      "args": ["mcp_servers/supplier_server.py"]
     }
   }
 }

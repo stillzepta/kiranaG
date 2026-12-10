@@ -633,6 +633,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     let activePhone = sessionStorage.getItem('kirana_phone') || '';
     let latestQuote = null;
     let awaitingConf = false;
+    let activeQuoteId = null;
 
     const udhaarElement = id => document.getElementById(id);
     const udhaarDialog = udhaarElement('udhaarDialog');
@@ -721,6 +722,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       sessionStorage.setItem('kirana_phone', activePhone);
       document.getElementById('loginOverlay').classList.add('hidden');
       latestQuote = null;
+      activeQuoteId = null;
       awaitingConf = false;
       await refreshCustomer(true);
       document.getElementById('msgInput').focus();
@@ -733,6 +735,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       document.getElementById('voiceStatus').textContent = '';
       activePhone = '';
       latestQuote = null;
+      activeQuoteId = null;
       awaitingConf = false;
       sessionStorage.removeItem('kirana_phone');
       document.getElementById('phoneInput').value = '';
@@ -758,7 +761,6 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const box = document.getElementById('chatMessages');
       const first = pendingList[0];
       const alts = first.alternatives || first.options || [];
-      if (!alts.length) return;
 
       const wrap = document.createElement('div');
       wrap.className = 'option-cards';
@@ -768,8 +770,8 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         card.className = 'opt-card';
         card.innerHTML = `
           <div>
-            <div class="opt-title">${alt.name}</div>
-            <div class="opt-sub"><span>₹${alt.price}</span><span>${alt.stock} in stock</span></div>
+            <div class="opt-title">${escHtml(alt.name)}</div>
+            <div class="opt-sub">${alt.price == null ? '' : `<span>₹${escHtml(alt.price)}</span>`}${alt.stock == null ? '' : `<span>${escHtml(alt.stock)} in stock</span>`}</div>
           </div>
           <button type="button" class="btn-add-cart">+ Add to Cart</button>
         `;
@@ -1060,20 +1062,27 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       }
     }
 
-    async function sendText(text) {
+    async function sendText(text, quoteId = /^confirm[.!]?$/i.test(text.trim()) ? activeQuoteId : null) {
       if (!activePhone || !text.trim()) return;
+      const customer = activePhone;
       addMsg(text, 'user');
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customer: activePhone, message: text })
+        body: JSON.stringify({ customer, message: text, quote_id: quoteId })
       });
       const data = await res.json();
+      if (customer !== activePhone) return;
 
       latestQuote = data.provisional_bill || latestQuote;
-      awaitingConf = Boolean(data.awaiting_confirmation);
+      if (data.quote) activeQuoteId = data.quote.quote_id;
+      if (data.awaiting_confirmation !== undefined) awaitingConf = data.awaiting_confirmation;
+      if (data.quote || data.bill || data.cart_cancelled) {
+        document.querySelectorAll('#chatMessages .option-cards').forEach(card => card.remove());
+      }
       if (data.bill || data.cart_cancelled) {
         latestQuote = null;
+        activeQuoteId = null;
         awaitingConf = false;
         if (data.bill) {
           const bid = data.bill.bill_id || data.bill.id;
@@ -1339,14 +1348,17 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         try {
           const cartRes = await fetch(`/api/cart?customer=${encodeURIComponent(activePhone)}`);
           const cartData = await cartRes.json();
-          if (cartData.cart && cartData.cart.items && cartData.cart.items.length) {
-            const items = cartData.cart.items.map(i => ({
+          if (cartData.cart) {
+            const pending = cartData.cart.pending_substitute || [];
+            const items = (cartData.cart.items || []).map(i => ({
               ...i,
               line_total: (i.unit_price || 0) * (i.qty || 1)
             }));
             const total = items.reduce((s, i) => s + i.line_total, 0);
             latestQuote = { items, total };
-            awaitingConf = true;
+            activeQuoteId = cartData.cart.quote_id;
+            awaitingConf = items.length > 0 && pending.length === 0;
+            addOptionCards(pending);
           }
         } catch (_) {}
       }

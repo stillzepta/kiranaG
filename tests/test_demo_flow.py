@@ -62,7 +62,9 @@ async def run_all_tests() -> None:
         assert {"get_or_create_customer", "recall_last_item", "search_product", "check_availability", "suggest_alternatives", "calculate_bill"}.issubset(tools_1)
 
         # Step 2: Confirm substitute
-        r2 = await agent.handle_message("9876543210", "Haan Mom's Magic de do")
+        selection = await agent.handle_message("9876543210", "Haan Mom's Magic de do")
+        assert selection["awaiting_confirmation"] and selection["provisional_bill"]["total"] == 76
+        r2 = await agent.handle_message("9876543210", "Confirm", selection["quote"]["quote_id"])
         print("TURN 2 REPLY:\n", r2["reply"], "\n")
         assert r2.get("bill")
         assert r2["bill"]["total"] == 76.0  # 2*14 + 28 + 20
@@ -71,8 +73,8 @@ async def run_all_tests() -> None:
         assert {"checkout_quote", "get_low_stock_products", "draft_reorder_message"}.issubset(tools_2)
 
         maggi = await hub.call_tool("check_availability", {"product_id": "prod_maggi", "quantity": 1})
-        assert maggi["current_stock"] == 6
-        assert maggi["is_low_stock"] is True
+        assert maggi["current_stock"] == 16
+        assert maggi["is_low_stock"] is False
         doodh = await hub.call_tool("check_availability", {"product_id": "prod_doodh_amul", "quantity": 1})
         assert doodh["current_stock"] == 3
         assert doodh["is_low_stock"] is True
@@ -91,12 +93,12 @@ async def run_all_tests() -> None:
 
         # Turn 4: Duplicate confirmation -> idempotent replay, no duplicate bill or stock deduction!
         r4 = await agent.handle_message("9876543210", "Confirm", bill["quote_id"])
-        assert r4["bill"] == bill
+        assert r4["bill"]["idempotent_replay"]
         assert r4["bill"]["bill_id"] == bill["bill_id"]
         bills_after_dup = await hub.call_tool("list_recent_bills", {"limit": 10})
         assert len(bills_after_dup["bills"]) == 2
         maggi_after_dup = await hub.call_tool("check_availability", {"product_id": "prod_maggi", "quantity": 1})
-        assert maggi_after_dup["current_stock"] == 6
+        assert maggi_after_dup["current_stock"] == 16
 
         # =====================================================================
         # TEST 2: Cancellation

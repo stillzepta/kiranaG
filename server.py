@@ -64,6 +64,18 @@ def _list_all_customers() -> list[dict]:
     return [row_to_dict(r) for r in rows]
 
 
+def _event_timestamp(record: dict) -> float:
+    value = record.get("created_at")
+    if isinstance(value, (float, int)):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except (ValueError, OverflowError, OSError):
+            pass
+    return 0.0
+
+
 async def _ensure_ready() -> None:
     init_db()
     if not hub.connected:
@@ -244,34 +256,29 @@ async def get_state(response: Response, customer: str = "9876543210") -> dict:
 
     bills_by_id = {bill["id"]: bill for bill in sb_bills}
     bills_by_id.update({bill["id"]: bill for bill in local_bills})
-    merged_bills = sorted(bills_by_id.values(), key=lambda bill: bill.get("created_at") or "", reverse=True)
+    merged_bills = sorted(bills_by_id.values(), key=_event_timestamp, reverse=True)
 
     notifications_by_id = {note["id"]: note for note in sb_notifs}
     notifications_by_id.update({note["id"]: note for note in local_notifs})
 
-    def event_time(note: dict) -> float:
-        value = note["created_at"]
-        if isinstance(value, str):
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-        return float(value)
-
-    merged_notifs = sorted(notifications_by_id.values(), key=event_time, reverse=True)
+    merged_notifs = sorted(notifications_by_id.values(), key=_event_timestamp, reverse=True)
     for note in merged_notifs:
         note["bill"] = bills_by_id.get(note.get("bill_id"))
 
-    cust_map = {c["phone"]: c for c in local_customers}
-    for c in sb_customers:
-        cust_map[c["phone"]] = {**cust_map.get(c["phone"], {}), **c}
+    cust_map = {sb._normalize_phone(c["phone"]): c for c in sb_customers if c.get("phone")}
+    for c in local_customers:
+        phone = sb._normalize_phone(c["phone"])
+        cust_map[phone] = {**cust_map.get(phone, {}), **c}
     merged_customers = list(cust_map.values())
 
     active_cust = prof.get("customer")
-    norm_phone = "".join(ch for ch in customer if ch.isdigit())[-10:] or customer
+    norm_phone = sb._normalize_phone(customer)
     if norm_phone in cust_map:
         active_cust = {**(active_cust or {}), **cust_map[norm_phone]}
 
     ledger_by_id = {
         bill["id"]: bill for bill in sb_bills
-        if active_cust and bill.get("customer_phone") == active_cust.get("phone")
+        if active_cust and sb._normalize_phone(bill.get("customer_phone") or "") == norm_phone
     }
     ledger_by_id.update({bill["id"]: bill for bill in customer_bills})
 
@@ -289,7 +296,7 @@ async def get_state(response: Response, customer: str = "9876543210") -> dict:
         "drafts": drafts.get("drafts", []),
         "customer": active_cust,
         "customer_history": history.get("purchases", []),
-        "customer_bills": sorted(ledger_by_id.values(), key=lambda bill: bill.get("created_at") or "", reverse=True),
+        "customer_bills": sorted(ledger_by_id.values(), key=_event_timestamp, reverse=True),
         "customer_behavior": insights.get("behavior", []),
         "customer_suggestions": insights.get("suggestions", []),
     }
@@ -590,8 +597,7 @@ async def clear_notifications() -> dict:
 async def reset_demo() -> dict:
     async with demo_lock:
         init_db(reset=True)
-        agent.pending_orders.clear()
-        agent.pending_recall.clear()
+        agent.reset_state()
         recent_mcp_traces.clear()
         await sb.reset_cloud_demo()
         return {"reset": True}
