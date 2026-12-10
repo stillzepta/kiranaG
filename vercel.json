@@ -1,16 +1,12 @@
 {
   "rewrites": [
     {
-      "source": "/",
-      "destination": "/web/customer.html"
-    },
-    {
       "source": "/customer",
-      "destination": "/web/customer.html"
+      "destination": "/customer.html"
     },
     {
       "source": "/owner",
-      "destination": "/web/owner.html"
+      "destination": "/owner.html"
     },
     {
       "source": "/health",

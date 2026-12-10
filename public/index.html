@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sharma Kirana Store — Shop &amp; Chat</title>
+  <style>
+    :root {
+      --bg: #0b141a;
+      --panel: #111b21;
+      --panel-2: #202c33;
+      --border: #2a3942;
+      --text: #e9edef;
+      --muted: #8696a0;
+      --wa-teal: #00a884;
+      --wa-sent: #005c4b;
+      --wa-recv: #202c33;
+      --accent: #25d366;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Login Overlay */
+    .login-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(11, 20, 26, 0.96);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 20px;
+    }
+    .login-overlay.hidden { display: none; }
+    .login-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+    .login-logo {
+      width: 52px; height: 52px; border-radius: 50%;
+      background: linear-gradient(135deg, #25d366, #128c7e);
+      display: grid; place-items: center; font-size: 26px;
+      margin: 0 auto 14px;
+    }
+    .login-card h2 { text-align: center; font-size: 20px; margin-bottom: 6px; }
+    .login-card p.sub { text-align: center; font-size: 13px; color: var(--muted); margin-bottom: 20px; }
+    .login-field { margin-bottom: 14px; }
+    .login-field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .login-field input {
+      width: 100%;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      color: #fff;
+      font-size: 15px;
+      outline: none;
+    }
+    .login-field input:focus { border-color: var(--wa-teal); }
+    .login-err { color: #fca5a5; font-size: 12px; margin-bottom: 10px; min-height: 16px; }
+    .btn-login {
+      width: 100%;
+      background: var(--wa-teal);
+      border: none;
+      border-radius: 10px;
+      padding: 12px;
+      color: #0b141a;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .demo-hints {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .demo-pills { display: flex; justify-content: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .demo-pill {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 14px;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .demo-pill:hover { border-color: var(--accent); }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 38px; height: 38px; border-radius: 50%;
+      background: linear-gradient(135deg, #25d366, #128c7e);
+      display: grid; place-items: center; font-size: 19px;
+    }
+    .brand h1 { font-size: 16px; font-weight: 700; }
+    .brand p { font-size: 12px; color: var(--muted); }
+    .nav-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .call-owner, .btn-voice {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 44px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      background: var(--panel-2);
+      font: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+    }
+    .btn-voice[aria-pressed="true"] { border-color: var(--wa-teal); color: var(--wa-teal); }
+    .voice-status {
+      padding: 0 16px;
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .voice-status:not(:empty) { padding-block: 6px; }
+    .chat-input :focus-visible, .call-owner:focus-visible { outline: 2px solid var(--wa-teal); outline-offset: 2px; }
+    .user-badge {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 6px 12px;
+      font-size: 13px;
+    }
+    button.btn-logout {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.btn-logout:hover { color: #fff; border-color: var(--muted); }
+
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 400px;
+      overflow: hidden;
+    }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      .side-col { display: none; }
+    }
+
+    .chat-col {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      overflow: hidden;
+      border-right: 1px solid var(--border);
+    }
+    .chat-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      max-width: 82%;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user { align-self: flex-end; background: var(--wa-sent); border-bottom-right-radius: 2px; }
+    .msg.bot { align-self: flex-start; background: var(--wa-recv); border-bottom-left-radius: 2px; }
+    .msg-meta { font-size: 10px; color: var(--muted); margin-top: 4px; text-align: right; }
+
+    /* Inline Shopping Option Cards inside chat */
+    .option-cards {
+      align-self: flex-start;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      max-width: 90%;
+      margin-top: -2px;
+    }
+    .opt-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      width: 210px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .opt-card .opt-title { font-size: 13px; font-weight: 600; color: #fff; }
+    .opt-card .opt-sub { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+    .btn-add-cart {
+      background: var(--wa-teal);
+      color: #0b141a;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-add-cart:hover { filter: brightness(1.08); }
+    .btn-skip {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      align-self: center;
+    }
+
+    .chat-input {
+      display: flex;
+      gap: 10px;
+      padding: 12px 16px;
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+    }
+    .chat-input input {
+      flex: 1;
+      min-width: 0;
+      background: var(--panel-2);
+      border: none;
+      border-radius: 22px;
+      padding: 11px 16px;
+      color: #fff;
+      font-size: 14px;
+      outline: none;
+    }
+    .btn-send {
+      background: var(--wa-teal);
+      border: none;
+      color: #0b141a;
+      font-weight: 700;
+      padding: 0 20px;
+      border-radius: 22px;
+      cursor: pointer;
+    }
+
+    /* Right Shopping Sidebar */
+    .side-col {
+      background: var(--panel);
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .card h3 {
+      font-size: 12px;
+      color: var(--accent);
+      margin-bottom: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .item-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      padding: 7px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+      gap: 8px;
+    }
+    .item-row:last-child { border-bottom: none; }
+    .cart-total {
+      display: flex;
+      justify-content: space-between;
+      font-size: 15px;
+      font-weight: 700;
+      padding-top: 10px;
+      margin-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+    .cart-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .btn-checkout {
+      flex: 1;
+      background: var(--accent);
+      color: #0b141a;
+      border: none;
+      border-radius: 8px;
+      padding: 10px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .btn-cancel {
+      background: transparent;
+      color: #fca5a5;
+      border: 1px solid #7f1d1d;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn-mini-add {
+      background: #134e4a;
+      color: #5eead4;
+      border: 1px solid #0f766e;
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-mini-add:hover { background: var(--wa-teal); color: #0b141a; }
+    .bill-box {
+      background: #0b141a;
+      border-radius: 8px;
+      padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      white-space: pre-wrap;
+      margin-top: 6px;
+    }
+    .udhaar-pill {
+      background: #422006;
+      border: 1px solid #d97706;
+      color: #fde68a;
+      border-radius: 20px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .btn-rzp {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-udhaar {
+      background: #78350f;
+      color: #fef3c7;
+      border: 1px solid #d97706;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .rzp-card {
+      width: 100%; max-width: 380px; background: #0f172a; border: 1px solid #334155;
+      border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+    }
+    .rzp-head { background: #1d4ed8; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; }
+    .rzp-body { padding: 18px 20px; }
+  </style>
+</head>
+<body>
+  <!-- Phone Number Login Window -->
+  <div class="login-overlay" id="loginOverlay">
+    <form class="login-card" onsubmit="event.preventDefault(); submitLogin();">
+      <div class="login-logo">🛒</div>
+      <h2>Sharma Kirana Store</h2>
+      <p class="sub">Enter your WhatsApp / mobile number to start shopping</p>
+      <div class="login-field">
+        <label for="phoneInput">Mobile Number</label>
+        <input id="phoneInput" type="tel" placeholder="e.g. 9876543210" maxlength="15" autocomplete="tel" required />
+      </div>
+      <div class="login-err" id="loginErr"></div>
+      <button type="submit" class="btn-login">Continue to Store →</button>
+      <div class="demo-hints">
+        Regular demo accounts:
+        <div class="demo-pills">
+          <button type="button" class="demo-pill" onclick="quickLogin('9876543210')">Rahul (9876543210)</button>
+          <button type="button" class="demo-pill" onclick="quickLogin('9811223344')">Priya (9811223344)</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- UPI QR Payment Modal -->
+  <div class="login-overlay hidden" id="qrModal">
+    <div class="rzp-card">
+      <div class="rzp-head" style="background:#075e54;">
+        <div>
+          <div style="font-weight:700;font-size:15px;">Pay Online via UPI QR</div>
+          <div style="font-size:11px;color:#d1fae5;" id="qrOrderMeta">Sharma Kirana Store</div>
+        </div>
+        <div style="font-weight:800;font-size:18px;" id="qrAmountText">₹0</div>
+      </div>
+      <div class="rzp-body" style="text-align:center;">
+        <div style="background:#fff;padding:12px;border-radius:12px;display:inline-block;margin-bottom:12px;">
+          <img id="qrImg" alt="UPI QR Code" width="210" height="210" style="display:block;" />
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:14px;">Scan with GPay / PhonePe / Paytm<br>UPI ID: <strong style="color:#fff;">sharmakirana@upi</strong></div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn-add-cart" style="flex:1;padding:10px;" onclick="confirmUpiPaid()">✅ I've Paid</button>
+          <button type="button" class="btn-logout" onclick="closeQrModal()">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <header>
+    <div class="brand">
+      <div class="brand-icon">🛒</div>
+      <div>
+        <h1>Sharma Kirana Store</h1>
+        <p>Type or speak your order in Hinglish</p>
+      </div>
+    </div>
+    <div class="nav-actions">
+      <!-- shop-call-link -->
+      <span class="udhaar-pill" id="udhaarBadge">📒 Udhaar: ₹0</span>
+      <span class="user-badge" id="userBadge">Not logged in</span>
+      <button class="btn-logout" onclick="logout()">Switch Number</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div class="chat-col">
+      <div class="chat-messages" id="chatMessages">
+        <div class="msg bot">Namaste! 🙏 Sharma Kirana Store mein aapka swagat hai.
+Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
+      </div>
+
+      <p id="voiceStatus" class="voice-status" role="status"></p>
+      <form class="chat-input" onsubmit="event.preventDefault(); sendMessage();">
+        <input id="msgInput" type="text" aria-label="Order message" placeholder="Type your order…" autocomplete="off" />
+        <button id="voiceButton" type="button" class="btn-voice" aria-pressed="false" aria-describedby="voiceStatus">🎙 Speak</button>
+        <button type="submit" class="btn-send">Send</button>
+      </form>
+    </div>
+
+    <aside class="side-col">
+      <div class="card">
+        <h3>🛍️ Your Cart <span id="cartCount" style="color:var(--muted);font-weight:500;">0 items</span></h3>
+        <div id="cartBox" style="color:var(--muted);font-size:13px;">Your cart is empty. Type an order or tap + Add below!</div>
+      </div>
+
+      <div class="card">
+        <h3>🏪 Quick Add from Store</h3>
+        <div id="catalogBox" style="color:var(--muted);font-size:13px;">Loading store items...</div>
+      </div>
+
+      <div class="card">
+        <h3>🧾 Your Recent Bills</h3>
+        <div id="myBills" style="color:var(--muted);font-size:13px;">Sign in to see your bills.</div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    let activePhone = sessionStorage.getItem('kirana_phone') || '';
+    let latestQuote = null;
+    let awaitingConf = false;
+
+    function quickLogin(phone) {
+      document.getElementById('phoneInput').value = phone;
+      submitLogin();
+    }
+
+    async function submitLogin() {
+      const raw = document.getElementById('phoneInput').value.trim();
+      const digits = raw.replace(/\D/g, '').slice(-10);
+      const errEl = document.getElementById('loginErr');
+      if (digits.length < 10) {
+        errEl.textContent = 'Please enter a valid 10-digit mobile number.';
+        return;
+      }
+      errEl.textContent = '';
+      activePhone = digits;
+      sessionStorage.setItem('kirana_phone', activePhone);
+      document.getElementById('loginOverlay').classList.add('hidden');
+      latestQuote = null;
+      awaitingConf = false;
+      await refreshCustomer(true);
+      document.getElementById('msgInput').focus();
+    }
+
+    function logout() {
+      cancelVoice();
+      document.getElementById('msgInput').value = '';
+      document.getElementById('voiceStatus').textContent = '';
+      activePhone = '';
+      latestQuote = null;
+      awaitingConf = false;
+      sessionStorage.removeItem('kirana_phone');
+      document.getElementById('phoneInput').value = '';
+      document.getElementById('loginErr').textContent = '';
+      document.getElementById('loginOverlay').classList.remove('hidden');
+    }
+
+    function addMsg(text, role) {
+      const box = document.getElementById('chatMessages');
+      const div = document.createElement('div');
+      div.className = `msg ${role}`;
+      div.textContent = text;
+      const meta = document.createElement('div');
+      meta.className = 'msg-meta';
+      meta.textContent = role === 'user' ? 'You' : 'Kirana Uncle';
+      div.appendChild(meta);
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function addOptionCards(pendingList) {
+      if (!pendingList || !pendingList.length) return;
+      const box = document.getElementById('chatMessages');
+      const first = pendingList[0];
+      const alts = first.alternatives || first.options || [];
+      if (!alts.length) return;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'option-cards';
+
+      alts.slice(0, 3).forEach(alt => {
+        const card = document.createElement('div');
+        card.className = 'opt-card';
+        card.innerHTML = `
+          <div>
+            <div class="opt-title">${alt.name}</div>
+            <div class="opt-sub"><span>₹${alt.price}</span><span>${alt.stock} in stock</span></div>
+          </div>
+          <button type="button" class="btn-add-cart">+ Add to Cart</button>
+        `;
+        card.querySelector('button').onclick = () => { wrap.remove(); sendText(alt.name); };
+        wrap.appendChild(card);
+      });
+
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'btn-skip';
+      skipBtn.textContent = 'Skip item';
+      skipBtn.onclick = () => { wrap.remove(); sendText('skip'); };
+      wrap.appendChild(skipBtn);
+
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function addConfirmBar(totalText) {
+      const box = document.getElementById('chatMessages');
+      const wrap = document.createElement('div');
+      wrap.className = 'option-cards';
+      wrap.innerHTML = `
+        <button type="button" class="btn-add-cart" style="padding:9px 16px;">✅ Confirm &amp; Place Order (${totalText})</button>
+        <button type="button" class="btn-skip">Cancel Cart</button>
+      `;
+      const [okBtn, cancelBtn] = wrap.querySelectorAll('button');
+      okBtn.onclick = () => { wrap.remove(); sendText('Confirm'); };
+      cancelBtn.onclick = () => { wrap.remove(); sendText('Cancel'); };
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    let pendingQrBill = null;
+
+    function addPaymentOptions(bill) {
+      const box = document.getElementById('chatMessages');
+      addMsg(`Aapka bill ${bill.bill_id} (₹${bill.total}) ban gaya hai! 🚚 Delivery chahiye ya 🛍️ Take Away?`, 'bot');
+      const wrap = document.createElement('div');
+      wrap.className = 'option-cards';
+      wrap.innerHTML = `
+        <button type="button" class="btn-rzp">🚚 Deliver Now (Pay Online)</button>
+        <button type="button" class="btn-add-cart" style="padding:9px 14px;">🛍️ Take Away (Pack Order)</button>
+        <button type="button" class="btn-udhaar">📒 Add to Shop Udhaar</button>
+      `;
+      const [deliverBtn, takeawayBtn, udhaarBtn] = wrap.querySelectorAll('button');
+      deliverBtn.onclick = () => showQrPayment(bill, wrap, 'delivery');
+      takeawayBtn.onclick = () => chooseTakeAway(bill, wrap);
+      udhaarBtn.onclick = () => payWithUdhaar(bill.bill_id, wrap);
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function chooseTakeAway(bill, wrap) {
+      try {
+        const res = await fetch('/api/orders/takeaway', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bill_id: bill.bill_id, fulfillment: 'takeaway' })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success) {
+            if (wrap) wrap.remove();
+            addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain (Pay at shop ya Udhaar).`, 'bot');
+            await refreshCustomer();
+            return;
+          }
+        }
+      } catch (_) {}
+      if (wrap) wrap.remove();
+      addMsg(`🛍️ Done! Hum aapka order ${bill.bill_id} (₹${bill.total}) pack kar rahe hain — aap dukaan se pick up kar sakte hain.`, 'bot');
+      await refreshCustomer();
+    }
+
+    function showQrPayment(bill, wrap, fulfillment = 'delivery') {
+      pendingQrBill = { bill, wrap, fulfillment };
+      const upiUri = `upi://pay?pa=sharmakirana@upi&pn=Sharma%20Kirana%20Store&am=${bill.total}&cu=INR&tn=${encodeURIComponent(bill.bill_id)}`;
+      document.getElementById('qrOrderMeta').textContent = `${fulfillment === 'delivery' ? '🚚 Home Delivery' : 'Pickup'} • ${bill.bill_id}`;
+      document.getElementById('qrAmountText').textContent = `₹${bill.total}`;
+      document.getElementById('qrImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=${encodeURIComponent(upiUri)}`;
+      document.getElementById('qrModal').classList.remove('hidden');
+    }
+
+    function closeQrModal() {
+      document.getElementById('qrModal').classList.add('hidden');
+      pendingQrBill = null;
+    }
+
+    async function confirmUpiPaid() {
+      if (!pendingQrBill) return;
+      const { bill, wrap, fulfillment } = pendingQrBill;
+      closeQrModal();
+      const res = await fetch('/api/payments/upi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bill_id: bill.bill_id, fulfillment })
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (wrap) wrap.remove();
+        const msg = fulfillment === 'delivery'
+          ? `✅ Payment received! ${data.bill_id} (₹${data.total}) paid ho gaya hai — hum aapka order abhi deliver karne bhej rahe hain! 🚚`
+          : `✅ Payment received! ${data.bill_id} (₹${data.total}) UPI QR se paid ho gaya hai.`;
+        addMsg(msg, 'bot');
+        await refreshCustomer();
+      }
+    }
+
+    async function payWithUdhaar(billId, wrap) {
+      const res = await fetch('/api/payments/udhaar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bill_id: billId })
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (wrap) wrap.remove();
+        addMsg(`📒 Done! ₹${data.total} aapke Shop Udhaar mein add ho gaya hai. Total Udhaar: ₹${data.udhaar_balance}`, 'bot');
+        await refreshCustomer();
+      }
+    }
+
+    async function sendText(text) {
+      if (!activePhone || !text.trim()) return;
+      addMsg(text, 'user');
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customer: activePhone, message: text })
+      });
+      const data = await res.json();
+      addMsg(data.reply, 'bot');
+
+      latestQuote = data.provisional_bill || latestQuote;
+      awaitingConf = Boolean(data.awaiting_confirmation);
+      if (data.bill || data.cart_cancelled) {
+        latestQuote = null;
+        awaitingConf = false;
+        if (data.bill) addPaymentOptions(data.bill);
+      } else if (data.pending_substitute && data.pending_substitute.length) {
+        addOptionCards(data.pending_substitute);
+      } else if (awaitingConf && latestQuote) {
+        addConfirmBar(`₹${latestQuote.total}`);
+      }
+
+      await refreshCustomer();
+    }
+
+    let voiceRecorder = null;
+    let voiceStream = null;
+    let voiceChunks = [];
+    const voiceButton = document.getElementById('voiceButton');
+    const voiceStatus = document.getElementById('voiceStatus');
+    const voiceInput = document.getElementById('msgInput');
+
+    function resetVoiceButton() {
+      voiceButton.setAttribute('aria-pressed', 'false');
+      voiceButton.disabled = false;
+      voiceButton.textContent = '🎙 Speak';
+    }
+
+    function cancelVoice() {
+      if (voiceRecorder && voiceRecorder.state !== 'inactive') {
+        voiceRecorder.stop();
+      }
+      if (voiceStream) {
+        voiceStream.getTracks().forEach(t => t.stop());
+        voiceStream = null;
+      }
+      voiceRecorder = null;
+      voiceChunks = [];
+      resetVoiceButton();
+    }
+
+    voiceButton.addEventListener('click', async () => {
+      if (!activePhone) return;
+      if (voiceRecorder && voiceRecorder.state === 'recording') {
+        voiceButton.disabled = true;
+        voiceStatus.textContent = 'Transcribing with Sarvam AI…';
+        voiceRecorder.stop();
+        return;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+        voiceStatus.textContent = 'Microphone recording is unavailable in this browser.';
+        return;
+      }
+
+      try {
+        voiceButton.disabled = true;
+        voiceStatus.textContent = 'Starting microphone…';
+        voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
+        voiceRecorder = mimeType ? new MediaRecorder(voiceStream, { mimeType }) : new MediaRecorder(voiceStream);
+        voiceChunks = [];
+
+        voiceRecorder.ondataavailable = e => {
+          if (e.data && e.data.size > 0) voiceChunks.push(e.data);
+        };
+
+        voiceRecorder.onstop = async () => {
+          const usedMime = voiceRecorder?.mimeType || 'audio/webm';
+          const blob = new Blob(voiceChunks, { type: usedMime });
+          if (voiceStream) {
+            voiceStream.getTracks().forEach(t => t.stop());
+            voiceStream = null;
+          }
+          voiceRecorder = null;
+          voiceChunks = [];
+
+          try {
+            const reader = new FileReader();
+            const base64 = await new Promise((resolve, reject) => {
+              reader.onloadend = () => resolve(reader.result);
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            const res = await fetch('/api/voice/stt', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ audio_base64: base64, mime_type: usedMime })
+            });
+            if (res.status === 404) {
+              resetVoiceButton();
+              voiceStatus.textContent = 'Sarvam STT route not on remote backend yet — please type or redeploy backend.';
+              return;
+            }
+            const data = await res.json();
+            resetVoiceButton();
+            if (!data.success || !data.transcript) {
+              voiceStatus.textContent = data.error || 'No speech detected. Tap 🎙 Speak and try again.';
+              return;
+            }
+            voiceInput.value = [voiceInput.value.trim(), data.transcript].filter(Boolean).join(' ');
+            voiceStatus.textContent = `Heard (${data.language_code || 'en-IN'}): "${data.transcript}"`;
+            await sendMessage();
+          } catch {
+            resetVoiceButton();
+            voiceStatus.textContent = 'Voice transcription failed. Please try again.';
+          }
+        };
+
+        voiceRecorder.start();
+        voiceButton.disabled = false;
+        voiceButton.setAttribute('aria-pressed', 'true');
+        voiceButton.textContent = '■ Stop';
+        voiceStatus.textContent = 'Listening (Sarvam AI)… Speak your order, then tap ■ Stop.';
+      } catch {
+        cancelVoice();
+        voiceStatus.textContent = 'Allow microphone access to use voice ordering.';
+      }
+    });
+
+    async function sendMessage() {
+      const input = document.getElementById('msgInput');
+      const text = input.value.trim();
+      if (!text) return;
+      cancelVoice();
+      voiceStatus.textContent = '';
+      input.value = '';
+      await sendText(text);
+    }
+
+    function renderCart() {
+      const box = document.getElementById('cartBox');
+      const countEl = document.getElementById('cartCount');
+      const items = (latestQuote && latestQuote.items) ? latestQuote.items : [];
+      if (!items.length) {
+        countEl.textContent = '0 items';
+        box.innerHTML = '<span style="color:var(--muted)">Your cart is empty. Type an order or tap + Add below!</span>';
+        return;
+      }
+      const totalQty = items.reduce((s, i) => s + (i.qty || 1), 0);
+      countEl.textContent = `${totalQty} item${totalQty > 1 ? 's' : ''}`;
+
+      const rows = items.map(i => `
+        <div class="item-row">
+          <span>${i.name} × ${i.qty}</span>
+          <strong>₹${i.line_total}</strong>
+        </div>`).join('');
+
+      const actions = awaitingConf
+        ? `<div class="cart-actions">
+             <button class="btn-checkout" onclick="sendText('Confirm')">Place Order • ₹${latestQuote.total}</button>
+             <button class="btn-cancel" onclick="sendText('Cancel')">Cancel</button>
+           </div>`
+        : `<div style="margin-top:8px;font-size:12px;color:var(--warn);">Select an option in chat to finish your cart.</div>`;
+
+      box.innerHTML = `${rows}<div class="cart-total"><span>Total</span><span>₹${latestQuote.total}</span></div>${actions}`;
+    }
+
+    async function refreshCustomer(restoreChat = false) {
+      if (!activePhone) return;
+      const res = await fetch(`/api/state?customer=${encodeURIComponent(activePhone)}`);
+      const state = await res.json();
+      const cust = state.customer;
+      const displayName = cust ? cust.name : 'Guest';
+      const udhaar = cust ? (cust.udhaar_balance || 0) : 0;
+      document.getElementById('userBadge').textContent = `${displayName} • ${activePhone}`;
+      document.getElementById('udhaarBadge').textContent = `📒 Udhaar: ₹${udhaar}`;
+
+      if (restoreChat) {
+        const box = document.getElementById('chatMessages');
+        const hist = state.chat_history || [];
+        if (hist.length) {
+          box.innerHTML = '';
+          hist.forEach(m => addMsg(m.message, m.role));
+        } else {
+          box.innerHTML = `<div class="msg bot">Namaste ${displayName}! 🙏 Sharma Kirana Store mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
+        }
+        try {
+          const cartRes = await fetch(`/api/cart?customer=${encodeURIComponent(activePhone)}`);
+          const cartData = await cartRes.json();
+          if (cartData.cart && cartData.cart.items && cartData.cart.items.length) {
+            const items = cartData.cart.items.map(i => ({
+              ...i,
+              line_total: (i.unit_price || 0) * (i.qty || 1)
+            }));
+            const total = items.reduce((s, i) => s + i.line_total, 0);
+            latestQuote = { items, total };
+            awaitingConf = true;
+          }
+        } catch (_) {}
+      }
+
+      renderCart();
+
+      const inStock = (state.inventory || []).filter(p => p.stock > 0).slice(0, 6);
+      const catBox = document.getElementById('catalogBox');
+      catBox.innerHTML = '';
+      if (!inStock.length) {
+        catBox.textContent = 'No items available.';
+      } else {
+        inStock.forEach(p => {
+          const row = document.createElement('div');
+          row.className = 'item-row';
+          row.innerHTML = `
+            <div>
+              <div style="font-weight:500;">${p.name}</div>
+              <div style="font-size:11px;color:var(--muted);">₹${p.price} • ${p.stock} left</div>
+            </div>
+            <button type="button" class="btn-mini-add">+ Add</button>
+          `;
+          row.querySelector('button').onclick = () => sendText('1 ' + p.name);
+          catBox.appendChild(row);
+        });
+      }
+
+      const custId = cust?.id;
+      const bills = (state.bills || []).filter(b => b.customer_id === custId || b.customer_phone === activePhone);
+      document.getElementById('myBills').innerHTML = bills.length
+        ? bills.slice(0, 4).map(b => `
+            <div style="margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;font-size:13px;">
+                <strong>${b.id}</strong>
+                <span style="color:var(--accent);">₹${b.total}</span>
+              </div>
+              <div class="bill-box">${(b.items_json || []).map(i => `${i.name} × ${i.qty} = ₹${i.line_total}`).join('\n')}</div>
+            </div>`).join('')
+        : 'No bills yet.';
+    }
+
+    if (activePhone) {
+      document.getElementById('loginOverlay').classList.add('hidden');
+      refreshCustomer(true);
+    }
+  </script>
+</body>
+</html>
