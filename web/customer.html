@@ -24,6 +24,7 @@
       background: var(--bg);
       color: var(--text);
       height: 100vh;
+      height: 100dvh;
       display: flex;
       flex-direction: column;
     }
@@ -169,11 +170,6 @@
       grid-template-columns: 1fr 400px;
       overflow: hidden;
     }
-    @media (max-width: 900px) {
-      .layout { grid-template-columns: 1fr; }
-      .side-col { display: none; }
-    }
-
     .chat-col {
       display: flex;
       flex-direction: column;
@@ -466,6 +462,37 @@
       white-space: nowrap;
     }
     .btn-mini-add:hover { background: var(--wa-teal); color: #0b141a; }
+    .chat-catalog { display: none; }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      .side-col { display: none; }
+      .chat-col { border-right: 0; }
+      .chat-catalog {
+        display: block;
+        background: var(--panel);
+        border-top: 1px solid var(--border);
+      }
+      .chat-catalog summary {
+        min-height: 44px;
+        padding: 12px 16px;
+        cursor: pointer;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .chat-catalog summary:focus-visible {
+        outline: 2px solid var(--wa-teal);
+        outline-offset: -2px;
+      }
+      .chat-catalog #catalogBox {
+        max-height: 28dvh;
+        padding: 0 16px;
+        overflow-y: auto;
+      }
+      .chat-catalog .btn-mini-add {
+        min-width: 56px;
+        min-height: 44px;
+      }
+    }
     .bill-box {
       background: #0b141a;
       border-radius: 8px;
@@ -603,6 +630,9 @@
 Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       </div>
 
+      <details class="chat-catalog" id="chatCatalog">
+        <summary>Add items from the store</summary>
+      </details>
       <p id="voiceStatus" class="voice-status" role="status"></p>
       <form class="chat-input" onsubmit="event.preventDefault(); sendMessage();">
         <input id="msgInput" type="text" aria-label="Order message" placeholder="Type your order…" autocomplete="off" />
@@ -617,7 +647,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         <div id="cartBox" style="color:var(--muted);font-size:13px;">Your cart is empty. Type an order or tap + Add below!</div>
       </div>
 
-      <div class="card">
+      <div class="card" id="sidebarCatalog">
         <h3>🏪 Quick Add from Store</h3>
         <div id="catalogBox" style="color:var(--muted);font-size:13px;">Loading store items...</div>
       </div>
@@ -634,6 +664,17 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     let latestQuote = null;
     let awaitingConf = false;
     let activeQuoteId = null;
+
+    const catalogBox = document.getElementById('catalogBox');
+    const chatCatalog = document.getElementById('chatCatalog');
+    const mobileView = window.matchMedia('(max-width: 900px)');
+    function placeCatalog() {
+      const container = mobileView.matches ? chatCatalog : document.getElementById('sidebarCatalog');
+      container.append(catalogBox);
+      if (!mobileView.matches) chatCatalog.open = false;
+    }
+    placeCatalog();
+    mobileView.addEventListener('change', placeCatalog);
 
     const udhaarElement = id => document.getElementById(id);
     const udhaarDialog = udhaarElement('udhaarDialog');
@@ -1366,23 +1407,30 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       renderCart();
 
       const inStock = (state.inventory || []).filter(p => p.stock > 0).slice(0, 6);
-      const catBox = document.getElementById('catalogBox');
-      catBox.innerHTML = '';
+      catalogBox.replaceChildren();
       if (!inStock.length) {
-        catBox.textContent = 'No items available.';
+        catalogBox.textContent = 'No items available.';
       } else {
         inStock.forEach(p => {
           const row = document.createElement('div');
           row.className = 'item-row';
           row.innerHTML = `
             <div>
-              <div style="font-weight:500;">${p.name}</div>
+              <div style="font-weight:500;">${escHtml(p.name)}</div>
               <div style="font-size:11px;color:var(--muted);">₹${p.price} • ${p.stock} left</div>
             </div>
             <button type="button" class="btn-mini-add">+ Add</button>
           `;
-          row.querySelector('button').onclick = () => sendText('1 ' + p.name);
-          catBox.appendChild(row);
+          const add = row.querySelector('button');
+          add.setAttribute('aria-label', 'Add ' + p.name);
+          add.onclick = () => {
+            if (chatCatalog.open) {
+              chatCatalog.open = false;
+              chatCatalog.querySelector('summary').focus();
+            }
+            sendText('1 ' + p.name);
+          };
+          catalogBox.appendChild(row);
         });
       }
 
