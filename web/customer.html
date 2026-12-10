@@ -711,6 +711,19 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         } else {
           box.innerHTML = `<div class="msg bot">Namaste ${displayName}! 🙏 Sharma Kirana Store mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
         }
+        try {
+          const cartRes = await fetch(`/api/cart?customer=${encodeURIComponent(activePhone)}`);
+          const cartData = await cartRes.json();
+          if (cartData.cart && cartData.cart.items && cartData.cart.items.length) {
+            const items = cartData.cart.items.map(i => ({
+              ...i,
+              line_total: (i.unit_price || 0) * (i.qty || 1)
+            }));
+            const total = items.reduce((s, i) => s + i.line_total, 0);
+            latestQuote = { items, total };
+            awaitingConf = true;
+          }
+        } catch (_) {}
       }
 
       renderCart();

@@ -89,10 +89,19 @@ class KiranaAgent:
                 parsed.items=[ParsedItem(raw=i.get("raw",i.get("query","")),query=i.get("query",""),quantity=int(i.get("quantity",1)),is_memory_ref=bool(i.get("is_memory_ref"))) for i in ai.get("items",[])]
                 parsed.intent="order"
         if parsed.intent!="order": return {"reply":f"Maaf kijiye {nick}, item aur quantity bataiye.","customer":customer,"mcp_trace":trace}
-        return await self._process_order(customer,parsed.items,trace)
+        return await self._process_order(customer,parsed.items,trace,existing_cart=cart)
 
-    async def _process_order(self, customer, items, trace):
-        cid=customer["id"]; cart=PendingOrder(cid,customer["name"],cart_id=uuid.uuid4().hex); missing=[]; quote_items=[]; notes=[]
+    async def _process_order(self, customer, items, trace, existing_cart=None):
+        cid=customer["id"]; cart=existing_cart or PendingOrder(cid,customer["name"],cart_id=uuid.uuid4().hex)
+        missing=list(cart.missing_items) if existing_cart else []
+        quote_items=list(cart.quote_items) if existing_cart else []
+        notes=[]
+        def _merge_item(new_it):
+            for ex in quote_items:
+                if ex["product_id"]==new_it["product_id"]:
+                    ex["qty"]+=new_it["qty"]
+                    return
+            quote_items.append(new_it)
         for item in items:
             pid=item.product_id
             if item.is_memory_ref:
@@ -107,15 +116,16 @@ class KiranaAgent:
                 pid=(stocked or matches)[0]["id"]
             avail=await self.hub.call_tool("check_availability",{"product_id":pid,"quantity":item.quantity},trace=trace)
             if avail.get("available"):
-                quote_items.append({"product_id":pid,"name":avail["name"],"qty":item.quantity,"unit":avail["unit"],"unit_price":avail["price"],"unit_price_paise":avail["price_paise"]})
+                _merge_item({"product_id":pid,"name":avail["name"],"qty":item.quantity,"unit":avail["unit"],"unit_price":avail["price"],"unit_price_paise":avail["price_paise"]})
             else:
                 subs=await self.hub.call_tool("suggest_alternatives",{"product_id":pid,"quantity":item.quantity},trace=trace)
                 missing.append({"requested_name":avail.get("name",item.query),"product_id":pid,"qty":item.quantity,"current_stock":avail.get("current_stock",0),"alternatives":subs.get("alternatives",[])})
         cart.quote_items=quote_items[:]; cart.missing_items=missing
         for m in missing:
-            if m["alternatives"]:
-                a=m["alternatives"][0]; cart.quote_items.append({"product_id":a["id"],"name":a["name"],"qty":m["qty"],"unit":a["unit"],"unit_price":a["price"],"unit_price_paise":a["price_paise"]})
+            if m["alternatives"] and not any(m["alternatives"][0]["id"] == qi["product_id"] for qi in cart.quote_items):
+                a=m["alternatives"][0]; _merge_item({"product_id":a["id"],"name":a["name"],"qty":m["qty"],"unit":a["unit"],"unit_price":a["price"],"unit_price_paise":a["price_paise"]})
                 notes.append(f"{m['requested_name']} available nahi hai; proposed {a['name']}")
+        cart.quote_items=quote_items[:]
         self.pending_orders[cid]=cart
         return await self._quote(customer,cart,trace,"\n".join(notes))
 
