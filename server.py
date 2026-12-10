@@ -571,6 +571,7 @@ async def _settle_bill_payment(
                 b["customer_name"] = c["name"]
                 await sb.upsert_bill(b, c["phone"])
                 await sb.upsert_customer(c["phone"], c["name"], int(res.get("udhaar_balance_paise") or 0))
+                await sb.clear_chat_history(c["phone"])
     return res
 
 

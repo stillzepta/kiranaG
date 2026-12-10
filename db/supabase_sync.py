@@ -234,6 +234,22 @@ async def fetch_notifications(limit: int = 30) -> list[dict[str, Any]]:
     return []
 
 
+async def clear_chat_history(customer_phone: str) -> None:
+    if not is_enabled():
+        return
+    url, _ = _config()
+    phone = "".join(ch for ch in customer_phone if ch.isdigit())[-10:] or customer_phone
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            await client.delete(
+                f"{url}/rest/v1/kirana_chat_messages",
+                headers=_headers(),
+                params={"customer_phone": f"eq.{phone}"},
+            )
+    except Exception:
+        pass
+
+
 async def clear_notifications() -> None:
     if not is_enabled():
         return

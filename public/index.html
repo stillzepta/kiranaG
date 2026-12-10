@@ -675,8 +675,8 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       </div>
 
       <div class="card">
-        <h3>🧾 Your Recent Bills</h3>
-        <div id="myBills" style="color:var(--muted);font-size:13px;">Sign in to see your bills.</div>
+        <h3>🧾 Previous Orders</h3>
+        <div id="myBills" style="color:var(--muted);font-size:13px;">Sign in to see your previous orders.</div>
       </div>
     </aside>
   </div>
@@ -1110,10 +1110,10 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const data = await res.json();
       if (data.success) {
         if (wrap) wrap.remove();
-        updateBillCardStatus(data.bill_id, 'paid', data.total, data.items);
+        document.getElementById('chatMessages').innerHTML = '';
         const msg = fulfillment === 'delivery'
-          ? `✅ Payment received! ${data.bill_id} (₹${data.total}, incl. ₹${DELIVERY_FEE} delivery) paid ho gaya hai — hum aapka order abhi deliver karne bhej rahe hain! 🚚`
-          : `✅ Payment received! ${data.bill_id} (₹${data.total}) UPI QR se paid ho gaya hai.`;
+          ? `✅ Payment received! ${data.bill_id} (₹${data.total}, incl. ₹${DELIVERY_FEE} delivery) paid ho gaya hai — hum aapka order abhi deliver karne bhej rahe hain! 🚚\n\nNaya order start karne ke liye bataiye.`
+          : `✅ Payment received! ${data.bill_id} (₹${data.total}) UPI QR se paid ho gaya hai.\n\nNaya order start karne ke liye bataiye.`;
         addMsg(msg, 'bot');
         await refreshCustomer();
       }
@@ -1128,10 +1128,10 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const data = await res.json();
       if (data.success) {
         if (wrap) wrap.remove();
-        updateBillCardStatus(billId, 'udhaar', data.total, data.items);
+        document.getElementById('chatMessages').innerHTML = '';
         const msg = fulfillment === 'delivery'
-          ? `📒 Done! ₹${data.total} (incl. ₹${DELIVERY_FEE} delivery) aapke Shop Udhaar mein add ho gaya hai — order delivery ke liye nikal raha hai! 🚚 Total Udhaar: ₹${data.udhaar_balance}`
-          : `📒 Done! ₹${data.total} aapke Shop Udhaar mein add ho gaya hai. Total Udhaar: ₹${data.udhaar_balance}`;
+          ? `📒 Done! ₹${data.total} (incl. ₹${DELIVERY_FEE} delivery) aapke Shop Udhaar mein add ho gaya hai — order delivery ke liye nikal raha hai! 🚚 Total Udhaar: ₹${data.udhaar_balance}\n\nNaya order start karne ke liye bataiye.`
+          : `📒 Done! ₹${data.total} aapke Shop Udhaar mein add ho gaya hai. Total Udhaar: ₹${data.udhaar_balance}\n\nNaya order start karne ke liye bataiye.`;
         addMsg(msg, 'bot');
         await refreshCustomer();
       }
@@ -1488,9 +1488,9 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const myBillsEl = document.getElementById('myBills');
       myBillsEl.innerHTML = '';
       if (!bills.length) {
-        myBillsEl.textContent = 'No bills yet.';
+        myBillsEl.textContent = 'No previous orders yet.';
       } else {
-        bills.slice(0, 4).forEach(b => {
+        bills.slice(0, 3).forEach(b => {
           const bid = b.id || b.bill_id;
           const info = billStatusInfo(b);
           const items = b.items_json || b.items || [];
