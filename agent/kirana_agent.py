@@ -167,7 +167,7 @@ class KiranaAgent:
                     return await self._handle_recommendation(
                         customer, nick, [], trace, reply=(ai.get("reply") or "").strip(), memory_ctx=memory_ctx
                     )
-                if ai_intent == "recipe" and ai.get("items"):
+                if ai_intent == "recipe" and ai.get("items") and parsed.intent == "recipe_unknown":
                     parsed.items = [
                         ParsedItem(
                             raw=i.get("raw", i.get("query", "")),
