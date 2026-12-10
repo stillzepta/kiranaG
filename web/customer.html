@@ -510,6 +510,13 @@
     }
     .rzp-head { background: #1d4ed8; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; }
     .rzp-body { padding: 18px 20px; }
+    .udhaar-dialog { margin: auto; color: var(--text); }
+    .udhaar-dialog::backdrop { background: #101916bb; }
+    .udhaar-dialog form, .udhaar-fields { display: grid; gap: 10px; }
+    .udhaar-dialog [hidden] { display: none !important; }
+    .udhaar-dialog input { width: 100%; padding: 8px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+    .udhaar-pill:disabled { cursor: default; }
+    button.udhaar-pill:not(:disabled) { cursor: pointer; }
   </style>
 </head>
 <body>
@@ -558,6 +565,21 @@
     </div>
   </div>
 
+  <dialog id="udhaarDialog" class="rzp-card rzp-body udhaar-dialog" aria-labelledby="udhaarTitle">
+    <form id="udhaarForm">
+      <h2 id="udhaarTitle">Pay Udhaar</h2>
+      <p id="udhaarStatus" role="status"></p>
+      <div id="udhaarFields" class="udhaar-fields" hidden>
+        <a id="openUdhaarUpi" class="call-owner">Pay online with UPI</a>
+        <p id="udhaarPayee"></p>
+        <label for="udhaarReference">UPI transaction reference</label>
+        <input id="udhaarReference" minlength="6" maxlength="32" autocomplete="off" required>
+        <button id="udhaarSubmit" type="submit" class="btn-add-cart">Send for verification</button>
+      </div>
+      <div class="cart-actions"><button id="closeUdhaar" type="button">Close</button></div>
+    </form>
+  </dialog>
+
   <header>
     <div class="brand">
       <div class="brand-icon">🛒</div>
@@ -568,7 +590,7 @@
     </div>
     <div class="nav-actions">
       <!-- shop-call-link -->
-      <span class="udhaar-pill" id="udhaarBadge">📒 Udhaar: ₹0</span>
+      <button type="button" class="udhaar-pill" id="udhaarBadge" disabled>Udhaar: ₹0</button>
       <span class="user-badge" id="userBadge">Not logged in</span>
       <button class="btn-logout" onclick="logout()">Switch Number</button>
     </div>
@@ -612,6 +634,75 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     let latestQuote = null;
     let awaitingConf = false;
 
+    const udhaarElement = id => document.getElementById(id);
+    const udhaarDialog = udhaarElement('udhaarDialog');
+    const udhaarForm = udhaarElement('udhaarForm');
+    const udhaarStatus = udhaarElement('udhaarStatus');
+    const udhaarFields = udhaarElement('udhaarFields');
+    let repayment = null;
+
+    udhaarElement('closeUdhaar').onclick = () => udhaarDialog.close();
+    udhaarDialog.addEventListener('close', () => { repayment = null; });
+    udhaarElement('udhaarBadge').onclick = async () => {
+      if (!activePhone || udhaarDialog.open) return;
+      const customer = activePhone;
+      udhaarForm.reset();
+      udhaarFields.hidden = true;
+      udhaarStatus.textContent = 'Checking your balance…';
+      udhaarDialog.showModal();
+      try {
+        const response = await fetch('/api/payments/udhaar/balance?customer=' + encodeURIComponent(customer), {cache: 'no-store'});
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!udhaarDialog.open || activePhone !== customer) return;
+        const amount = (data.amount_paise / 100).toFixed(2);
+        if (!data.amount_paise || data.pending || !data.upi_id) {
+          if (!data.amount_paise) udhaarStatus.textContent = 'No Udhaar to pay.';
+          else if (data.pending) udhaarStatus.textContent = `₹${amount} outstanding. The shopkeeper is checking your payment.`;
+          else udhaarStatus.textContent = `₹${amount} outstanding. Ask the shopkeeper how to pay online.`;
+          return;
+        }
+        repayment = {customer, amount_paise: data.amount_paise};
+        const parameters = new URLSearchParams({
+          pa: data.upi_id, pn: 'Sharma Kirana Store', am: amount, cu: 'INR', tn: 'Udhaar repayment',
+        });
+        udhaarElement('openUdhaarUpi').href = 'upi://pay?' + parameters;
+        udhaarElement('udhaarPayee').textContent = 'UPI ID: ' + data.upi_id;
+        udhaarStatus.textContent = `Pay ₹${amount}. Then enter the reference from your UPI app.`;
+        udhaarFields.hidden = false;
+      } catch {
+        udhaarStatus.textContent = 'Could not load your balance. Close and try again.';
+      }
+    };
+
+    udhaarForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!repayment || repayment.customer !== activePhone) return;
+      const submitted = repayment;
+      const button = udhaarElement('udhaarSubmit');
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/payments/udhaar/submit', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({...submitted, reference: udhaarElement('udhaarReference').value.trim()}),
+        });
+        const result = await response.json();
+        if (repayment !== submitted) return;
+        if (!response.ok || !result.success) throw new Error(result.error || result.detail || 'Could not submit payment.');
+        udhaarFields.hidden = true;
+        repayment = null;
+        udhaarStatus.textContent = result.status === 'verified'
+          ? 'The shopkeeper has verified this payment.'
+          : result.status === 'rejected'
+            ? 'The shopkeeper could not verify this payment. Contact the shop.'
+            : 'Payment submitted. Your balance updates after the shopkeeper verifies it.';
+      } catch (error) {
+        if (repayment === submitted) udhaarStatus.textContent = error.message || 'Could not submit. Try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+
     function quickLogin(phone) {
       document.getElementById('phoneInput').value = phone;
       submitLogin();
@@ -636,6 +727,7 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     }
 
     function logout() {
+      if (udhaarDialog.open) udhaarDialog.close();
       cancelVoice();
       document.getElementById('msgInput').value = '';
       document.getElementById('voiceStatus').textContent = '';
@@ -1191,9 +1283,11 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       const state = await res.json();
       const cust = state.customer;
       const displayName = cust ? cust.name : 'Guest';
-      const udhaar = cust ? (cust.udhaar_balance || 0) : 0;
+      const udhaar = (cust?.udhaar_balance_paise ?? (cust?.udhaar_balance || 0) * 100) / 100;
       document.getElementById('userBadge').textContent = `${displayName} • ${activePhone}`;
-      document.getElementById('udhaarBadge').textContent = `📒 Udhaar: ₹${udhaar}`;
+      const badge = udhaarElement('udhaarBadge');
+      badge.textContent = udhaar > 0 ? `Pay Udhaar · ₹${udhaar.toFixed(2)}` : 'Udhaar: ₹0';
+      badge.disabled = udhaar <= 0;
 
       if (restoreChat) {
         const box = document.getElementById('chatMessages');

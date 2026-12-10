@@ -142,6 +142,18 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
             created_at REAL NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS udhaar_payments (
+            id TEXT PRIMARY KEY,
+            customer_id TEXT NOT NULL REFERENCES customers(id),
+            amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+            reference TEXT NOT NULL UNIQUE,
+            bill_ids TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS one_pending_udhaar_payment
+            ON udhaar_payments(customer_id) WHERE status = 'pending';
+
         CREATE TABLE IF NOT EXISTS carts (
             id TEXT PRIMARY KEY,
             customer_id TEXT NOT NULL UNIQUE,
@@ -194,7 +206,7 @@ def init_db(db_path: str | None = None, reset: bool = False) -> str:
     # This database is the demo store. Reset its data in one transaction so
     # connected MCP servers never observe a partially recreated database.
     if reset:
-        for table in ("owner_notifications", "checkout_receipts", "customer_purchases", "bills", "supplier_drafts", "carts", "products", "customers", "suppliers"):
+        for table in ("udhaar_payments", "owner_notifications", "checkout_receipts", "customer_purchases", "bills", "supplier_drafts", "carts", "products", "customers", "suppliers"):
             cur.execute(f"DELETE FROM {table}")
         cur.execute("DELETE FROM sqlite_sequence WHERE name = 'customer_purchases'")
 

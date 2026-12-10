@@ -204,3 +204,11 @@ with an HTTPS URL:
 4. [vercel.json](vercel.json) proxies `/api/*`, `/voice/*`, `/webhook/*`, `/webhooks/*`,
    and `/health` from Vercel to the Cloud Run backend while serving `/`, `/customer`,
    and `/owner` statically from `web/`.
+
+## Online Udhaar repayments
+
+On Cloud Run, set `KIRANA_UPI_ID` to the shop’s registered UPI address and
+`KIRANA_OWNER_PAYMENT_TOKEN` to a private verification code. Customers tap
+**Pay Udhaar**, open a UPI app, and submit their transaction reference.
+The shopkeeper checks the reference and amount against the shop’s UPI account
+and enters the private code to verify the payment in the owner dashboard.
