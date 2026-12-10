@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Customer Order Chat — Sharma Kirana Store</title>
+  <title>Sharma Kirana Store — Customer Chat</title>
   <style>
     :root {
       --bg: #0b141a;
@@ -27,6 +27,81 @@
       display: flex;
       flex-direction: column;
     }
+
+    /* Login Overlay */
+    .login-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(11, 20, 26, 0.96);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 20px;
+    }
+    .login-overlay.hidden { display: none; }
+    .login-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+    .login-logo {
+      width: 52px; height: 52px; border-radius: 50%;
+      background: linear-gradient(135deg, #25d366, #128c7e);
+      display: grid; place-items: center; font-size: 26px;
+      margin: 0 auto 14px;
+    }
+    .login-card h2 { text-align: center; font-size: 20px; margin-bottom: 6px; }
+    .login-card p.sub { text-align: center; font-size: 13px; color: var(--muted); margin-bottom: 20px; }
+    .login-field { margin-bottom: 14px; }
+    .login-field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .login-field input {
+      width: 100%;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      color: #fff;
+      font-size: 15px;
+      outline: none;
+    }
+    .login-field input:focus { border-color: var(--wa-teal); }
+    .login-err { color: #fca5a5; font-size: 12px; margin-bottom: 10px; min-height: 16px; }
+    .btn-login {
+      width: 100%;
+      background: var(--wa-teal);
+      border: none;
+      border-radius: 10px;
+      padding: 12px;
+      color: #0b141a;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .demo-hints {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .demo-pills { display: flex; justify-content: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .demo-pill {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 14px;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .demo-pill:hover { border-color: var(--accent); }
+
     header {
       display: flex;
       align-items: center;
@@ -44,18 +119,23 @@
     .brand h1 { font-size: 16px; font-weight: 700; }
     .brand p { font-size: 12px; color: var(--muted); }
     .nav-actions { display: flex; align-items: center; gap: 10px; }
-    select, button, a.nav-btn {
+    .user-badge {
       background: var(--panel-2);
-      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 6px 12px;
+      font-size: 13px;
+    }
+    button.btn-logout {
+      background: transparent;
+      color: var(--muted);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 7px 12px;
-      font-size: 13px;
+      padding: 6px 12px;
+      font-size: 12px;
       cursor: pointer;
-      text-decoration: none;
     }
-    a.nav-btn.owner { background: #1e293b; border-color: #38bdf8; color: #7dd3fc; font-weight: 600; }
-    .btn-reset { color: #fca5a5; border-color: #7f1d1d; }
+    button.btn-logout:hover { color: #fff; border-color: var(--muted); }
 
     .layout {
       flex: 1;
@@ -141,11 +221,12 @@
     }
     .btn-send {
       background: var(--wa-teal);
-      border-color: var(--wa-teal);
+      border: none;
       color: #0b141a;
       font-weight: 700;
       padding: 0 20px;
       border-radius: 22px;
+      cursor: pointer;
     }
 
     .side-col {
@@ -183,6 +264,28 @@
   </style>
 </head>
 <body>
+  <!-- Phone Number Login Window -->
+  <div class="login-overlay" id="loginOverlay">
+    <form class="login-card" onsubmit="event.preventDefault(); submitLogin();">
+      <div class="login-logo">🛒</div>
+      <h2>Sharma Kirana Store</h2>
+      <p class="sub">Enter your WhatsApp / mobile number to start ordering</p>
+      <div class="login-field">
+        <label for="phoneInput">Mobile Number</label>
+        <input id="phoneInput" type="tel" placeholder="e.g. 9876543210" maxlength="15" autocomplete="tel" required />
+      </div>
+      <div class="login-err" id="loginErr"></div>
+      <button type="submit" class="btn-login">Continue to Order Chat →</button>
+      <div class="demo-hints">
+        Regular demo accounts:
+        <div class="demo-pills">
+          <button type="button" class="demo-pill" onclick="quickLogin('9876543210')">Rahul (9876543210)</button>
+          <button type="button" class="demo-pill" onclick="quickLogin('9811223344')">Priya (9811223344)</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
   <header>
     <div class="brand">
       <div class="brand-icon">🛒</div>
@@ -192,12 +295,8 @@
       </div>
     </div>
     <div class="nav-actions">
-      <select id="customerSelect" onchange="refreshCustomer()">
-        <option value="9876543210">Rahul Sharma (9876543210)</option>
-        <option value="9811223344">Priya Verma (9811223344)</option>
-      </select>
-      <a class="nav-btn owner" href="/owner" target="_blank">📊 Store Owner Dashboard ↗</a>
-      <button class="btn-reset" onclick="resetDemo()">Reset Demo</button>
+      <span class="user-badge" id="userBadge">Not logged in</span>
+      <button class="btn-logout" onclick="logout()">Switch Number</button>
     </div>
   </header>
 
@@ -217,7 +316,7 @@
 
       <div class="chat-messages" id="chatMessages">
         <div class="msg bot">Namaste! 🙏 Sharma Kirana Store mein aapka swagat hai.
-Bataiye aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Order" above!)<div class="msg-meta">Kirana Uncle</div></div>
+Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       </div>
 
       <form class="chat-input" onsubmit="event.preventDefault(); sendMessage();">
@@ -229,16 +328,50 @@ Bataiye aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Order" above!)<di
     <aside class="side-col">
       <div class="card">
         <h3>🧠 Your Usual Items &amp; History</h3>
-        <div id="historyList" style="color:var(--muted);font-size:13px;">Loading...</div>
+        <div id="historyList" style="color:var(--muted);font-size:13px;">Sign in to see your history.</div>
       </div>
       <div class="card">
         <h3>🧾 Your Recent Bills</h3>
-        <div id="myBills" style="color:var(--muted);font-size:13px;">Loading...</div>
+        <div id="myBills" style="color:var(--muted);font-size:13px;">Sign in to see your bills.</div>
       </div>
     </aside>
   </div>
 
   <script>
+    let activePhone = sessionStorage.getItem('kirana_phone') || '';
+
+    function quickLogin(phone) {
+      document.getElementById('phoneInput').value = phone;
+      submitLogin();
+    }
+
+    async function submitLogin() {
+      const raw = document.getElementById('phoneInput').value.trim();
+      const digits = raw.replace(/\D/g, '').slice(-10);
+      const errEl = document.getElementById('loginErr');
+      if (digits.length < 10) {
+        errEl.textContent = 'Please enter a valid 10-digit mobile number.';
+        return;
+      }
+      errEl.textContent = '';
+      activePhone = digits;
+      sessionStorage.setItem('kirana_phone', activePhone);
+      document.getElementById('loginOverlay').classList.add('hidden');
+      await refreshCustomer();
+      const name = document.getElementById('userBadge').textContent.split(' • ')[0];
+      document.getElementById('chatMessages').innerHTML =
+        `<div class="msg bot">Namaste ${name}! 🙏 Sharma Kirana Store mein aapka swagat hai.\nBataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>`;
+      document.getElementById('msgInput').focus();
+    }
+
+    function logout() {
+      activePhone = '';
+      sessionStorage.removeItem('kirana_phone');
+      document.getElementById('phoneInput').value = '';
+      document.getElementById('loginErr').textContent = '';
+      document.getElementById('loginOverlay').classList.remove('hidden');
+    }
+
     function addMsg(text, role) {
       const box = document.getElementById('chatMessages');
       const div = document.createElement('div');
@@ -253,22 +386,23 @@ Bataiye aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Order" above!)<di
     }
 
     function sendQuick(text) {
+      if (!activePhone) return;
       document.getElementById('msgInput').value = text;
       sendMessage();
     }
 
     async function sendMessage() {
+      if (!activePhone) return;
       const input = document.getElementById('msgInput');
       const text = input.value.trim();
       if (!text) return;
       input.value = '';
       addMsg(text, 'user');
 
-      const customer = document.getElementById('customerSelect').value;
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customer, message: text })
+        body: JSON.stringify({ customer: activePhone, message: text })
       });
       const data = await res.json();
       addMsg(data.reply, 'bot');
@@ -276,9 +410,12 @@ Bataiye aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Order" above!)<di
     }
 
     async function refreshCustomer() {
-      const customer = document.getElementById('customerSelect').value;
-      const res = await fetch(`/api/state?customer=${encodeURIComponent(customer)}`);
+      if (!activePhone) return;
+      const res = await fetch(`/api/state?customer=${encodeURIComponent(activePhone)}`);
       const state = await res.json();
+      const cust = state.customer;
+      const displayName = cust ? cust.name : 'Guest';
+      document.getElementById('userBadge').textContent = `${displayName} • ${activePhone}`;
 
       const hist = state.customer_history || [];
       document.getElementById('historyList').innerHTML = hist.length
@@ -289,7 +426,7 @@ Bataiye aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Order" above!)<di
             </div>`).join('')
         : 'No past purchases yet.';
 
-      const custId = state.customer?.id;
+      const custId = cust?.id;
       const bills = (state.bills || []).filter(b => b.customer_id === custId);
       document.getElementById('myBills').innerHTML = bills.length
         ? bills.slice(0, 4).map(b => `
@@ -303,14 +440,10 @@ Bataiye aaj kya pack karna hai? (Try clicking "🎯 Judge Demo Order" above!)<di
         : 'No bills yet.';
     }
 
-    async function resetDemo() {
-      await fetch('/api/reset', { method: 'POST' });
-      document.getElementById('chatMessages').innerHTML =
-        `<div class="msg bot">Demo reset! 🔄 Naya order bhejiye.<div class="msg-meta">Kirana Uncle</div></div>`;
-      await refreshCustomer();
+    if (activePhone) {
+      document.getElementById('loginOverlay').classList.add('hidden');
+      refreshCustomer();
     }
-
-    refreshCustomer();
   </script>
 </body>
 </html>
