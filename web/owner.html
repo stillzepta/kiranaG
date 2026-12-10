@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sharma Kirana · Shop manager</title>
+  <title>Inventory · KiranaDesk</title>
   <style>
     :root {
       color-scheme: light;
-      font-family: system-ui, sans-serif;
+      font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif;
       color: #163224;
-      background: #f5f7f1;
+      background: #f3f4ed;
       --muted: #4d6255;
       --line: #d7e1d6;
       --green: #174d37;
@@ -17,14 +17,22 @@
     * { box-sizing: border-box; }
     #udhaarReviewList[hidden] { display: none; }
     body { margin: 0; }
-    header { background: var(--green); color: white; }
-    .wrap { max-width: 960px; margin: auto; padding: 20px clamp(14px, 4vw, 32px); }
+    header { background: white; border-bottom: 1px solid var(--line); }
+    header .wrap { padding-block: 12px; min-height: 76px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; letter-spacing: -.045em; color: #172a22; }
+    .brand strong { color: #246248; }
+    .brand-icon, .icon-tile { display: inline-grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 10px; background: #e9f0e5; }
+    .brand-icon { background: #143f31; color: #fff; }
+    .store-icon { width: 19px; height: 15px; border: 2px solid currentColor; border-top-width: 4px; border-radius: 3px; position: relative; }
+    .store-icon::after { content: ""; position: absolute; width: 5px; height: 7px; border: 1px solid currentColor; border-bottom: 0; bottom: 0; left: 5px; }
+    [hidden] { display: none !important; }
+    .wrap { max-width: 1440px; margin: auto; padding: 24px clamp(16px,4vw,52px); }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     h1, h2, h3, p { margin: 0; }
-    h1 { font-size: clamp(22px, 5vw, 30px); }
+    h1, #sectionTitle { font-size: clamp(34px, 5vw, 54px); letter-spacing: -.055em; line-height: 1.06; }
     h2 { font-size: 23px; }
     h3 { font-size: 17px; }
-    header p { color: #d6ede0; }
+    #sectionDescription { margin-top: 7px; color: var(--muted); }
     button, input, textarea, select, .link-button {
       font: inherit;
       min-height: 44px;
@@ -44,8 +52,21 @@
     }
     button:disabled { opacity: .6; cursor: wait; }
     :focus-visible { outline: 3px solid #946000; outline-offset: 3px; }
-    .primary, nav [aria-current="true"] { color: white; background: var(--green); border-color: var(--green); }
-    nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+    .primary { color: white; background: var(--green); border-color: var(--green); }
+    nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    nav button, nav .link-button { border-color: transparent; color: var(--muted); }
+    nav [aria-current="true"] { background: #e4eee2; color: var(--green); }
+    #ownerDashboard { padding-top: clamp(22px, 4vw, 45px); }
+    .dashboard-title { margin-bottom: 16px; align-items: end; }
+    .inventory-panel { border: 1px solid var(--line); border-radius: 17px; background: white; padding: clamp(13px,2.5vw,24px); }
+    .inventory-panel h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+    #stockList { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+    .stock-category { text-transform: capitalize; font-size: 13px; color: var(--muted); }
+    .stock-card h4 { margin: 4px 0; font-size: 17px; }
+    .stock-toolbar { justify-content: flex-start; }
+    .stock-toolbar .primary { margin-left: auto; }
+    #lowOnly { accent-color: var(--green); }
+    .view-filter { padding: 8px 10px; background: #f7efd9; border-radius: 8px; color: #62470e; }
     .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
     .summary button { display: grid; justify-content: start; text-align: left; padding: 12px; }
     .summary strong { font-size: 24px; }
@@ -74,7 +95,10 @@
     #ownerLoginStatus { min-height: 24px; }
 
     @media (max-width: 560px) {
-      nav { grid-template-columns: repeat(2, 1fr); }
+      #stockList { grid-template-columns: 1fr; }
+      nav { order: 3; width: 100%; }
+      nav button, nav .link-button { padding-inline: 7px; font-size: 13px; }
+      .stock-toolbar .primary { margin-left: 0; }
       .summary button { font-size: 14px; padding: 8px; }
       .stock-card form { width: 100%; }
     }
@@ -93,7 +117,15 @@
 <body>
   <header>
     <div class="wrap row">
-      <div><h1>Sharma Kirana</h1><p>Dukaan ka hisaab · Shop manager</p></div>
+      <div class="brand"><span class="brand-icon" aria-hidden="true"><span class="store-icon"></span></span><span>Kirana<strong>Desk</strong></span></div>
+    <nav id="ownerNav" aria-label="Shop tasks" hidden>
+        <a class="link-button" href="/customer">Assistant</a>
+      <button type="button" data-tab="stock" aria-current="true">Inventory</button>
+      <button type="button" data-tab="bills">Billing</button>
+      <button type="button" data-tab="suppliers">Suppliers</button>
+      <button type="button" data-tab="customers">Customers</button>
+    </nav>
+      <button type="button" id="ownerLogout" hidden>Sign out</button>
     </div>
   </header>
   <section id="ownerLogin" class="card owner-login" aria-labelledby="ownerLoginTitle">
@@ -106,8 +138,12 @@
     </form>
   </section>
   <main class="wrap" id="ownerDashboard" hidden>
-    <div class="row" style="justify-content:flex-end;margin-bottom:12px;">
-      <button type="button" id="ownerLogout">Sign out</button>
+    <div class="row dashboard-title">
+      <div><h1 id="sectionTitle">Inventory</h1><p id="sectionDescription">See what’s on the shelf and what needs reordering.</p></div>
+      <div class="actions">
+        <button type="button" id="soundToggle" aria-pressed="false">Enable &amp; test sound</button>
+        <button type="button" id="refreshButton">Refresh</button>
+      </div>
     </div>
     <div class="summary" aria-label="Shop overview">
       <button type="button" data-tab="stock" data-low="true"><strong id="lowCount">—</strong> Need stock</button>
@@ -121,19 +157,6 @@
       </div>
       <div class="row" style="gap:8px;">
         <button type="button" id="clearAlertsBtn" style="background:#052e16;color:#bbf7d0;border-color:#22c55e;">Dismiss</button>
-      </div>
-    </div>
-    <nav aria-label="Shop tasks">
-      <button type="button" data-tab="stock" aria-current="true">Stock</button>
-      <button type="button" data-tab="bills">Bills</button>
-      <button type="button" data-tab="suppliers">Supplier messages</button>
-      <button type="button" data-tab="customers">Customers</button>
-    </nav>
-    <div class="row">
-      <h2 id="sectionTitle">Stock</h2>
-      <div class="actions">
-        <button type="button" id="soundToggle" aria-pressed="false">Enable &amp; test sound</button>
-        <button type="button" id="refreshButton">Refresh</button>
       </div>
     </div>
     <p id="soundStatus" class="muted" role="status"></p>
@@ -157,10 +180,12 @@
       </form>
     </dialog>
 
-    <section id="stockPanel" aria-label="Stock">
-      <div class="row">
-        <input type="search" id="stockSearch" aria-label="Search products" placeholder="Find Maggi, milk, biscuits…">
-        <label><input type="checkbox" id="lowOnly" checked style="min-height:0"> Low or no stock only</label>
+    <section id="stockPanel" class="inventory-panel" aria-label="Inventory">
+      <h3><span class="icon-tile" aria-hidden="true">◇</span> Product inventory</h3>
+      <div class="row stock-toolbar">
+        <input type="search" id="stockSearch" aria-label="Search products" placeholder="Search products…">
+        <label class="view-filter"><input type="checkbox" id="lowOnly" style="min-height:0"> Low stock only</label>
+        <button type="button" class="primary" id="stockDraftButton">Draft supplier messages</button>
       </div>
       <div id="stockList" class="list"></div>
     </section>
@@ -183,7 +208,13 @@
   </main>
   <script>
     const byId = id => document.getElementById(id);
-    const titles = {stock: 'Stock', bills: 'Bills', suppliers: 'Supplier messages', customers: 'Customers'};
+    const titles = {stock: 'Inventory', bills: 'Billing', suppliers: 'Supplier messages', customers: 'Customers'};
+    const descriptions = {
+      stock: 'See what’s on the shelf and what needs reordering.',
+      bills: 'Review orders, itemized receipts, and payment status.',
+      suppliers: 'Prepare reorder messages for low-stock products.',
+      customers: 'Look up purchases and Udhaar balances.',
+    };
     const currency = new Intl.NumberFormat('en-IN', {
       style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2
     });
@@ -312,6 +343,8 @@
     function showOwnerDashboard(visible) {
       signedIn = visible;
       byId('ownerDashboard').hidden = !visible;
+      byId('ownerNav').hidden = !visible;
+      byId('ownerLogout').hidden = !visible;
       byId('ownerLogin').hidden = visible;
       if (!visible) {
         state = null;
@@ -468,7 +501,7 @@
           const tone = product.stock === 0 ? 'empty' : product.stock <= product.low_stock_threshold ? 'low' : '';
           const label = product.stock === 0 ? 'Out of stock' : product.stock + ' left' + (tone ? ' · Low stock' : '');
           return `<article class="card stock-card row">
-            <div><h3>${escape(product.name)}</h3><span class="muted">${money(product.price)} each</span><br>
+            <div><p class="stock-category">${escape(product.category?.replaceAll("_", " "))}</p><h4>${escape(product.name)}</h4><span class="muted">${money(product.price)} each</span><br>
               <span class="tag ${tone}">${label}</span></div>
             <form data-product="${escape(product.id)}">
               <input name="quantity" type="number" min="1" max="10000" value="10" required aria-label="Quantity to add for ${escape(product.name)}">
@@ -488,7 +521,7 @@
             : `<pre>${escape(bill.receipt_text || 'No item details recorded.')}</pre>`;
           return `<article class="card"><div class="row">
             <div><h3>${escape(bill.id)}</h3><p class="muted">${escape(bill.customer_name || bill.customer_phone || 'Customer')} · ${escape(bill.payment_mode || 'UPI/Cash')}</p></div>
-            <strong>${money(bill.total)}</strong>
+            <div><strong>${money(bill.total)}</strong><br><span class="tag ${bill.status === 'paid' ? '' : 'low'}">${bill.status === 'paid' ? 'Paid' : bill.status === 'udhaar' ? 'Udhaar' : 'Payment pending'}</span></div>
           </div><details data-bill="${escape(bill.id)}" ${isOpen}><summary>View items (${items.length})</summary>${bodyHtml}</details></article>`;
         }).join('') || '<p class="card">No bills yet.</p>';
       }
@@ -527,6 +560,7 @@
       activeTab = button.dataset.tab;
       if (button.dataset.low) byId('lowOnly').checked = true;
       byId('sectionTitle').textContent = titles[activeTab];
+      byId('sectionDescription').textContent = descriptions[activeTab];
       Object.keys(titles).forEach(tab => byId(tab + 'Panel').hidden = tab !== activeTab);
       document.querySelectorAll('nav button').forEach(item =>
         item.setAttribute('aria-current', String(item.dataset.tab === activeTab)));
@@ -541,6 +575,14 @@
       }
     }, true);
 
+    const initialTab = window.location.hash.slice(1);
+    if (Object.hasOwn(titles, initialTab)) {
+      document.querySelector(`#ownerNav [data-tab="${initialTab}"]`).click();
+    }
+    byId('stockDraftButton').addEventListener('click', () => {
+      document.querySelector('#ownerNav [data-tab="suppliers"]').click();
+      byId('makeDrafts').click();
+    });
     byId('stockSearch').addEventListener('input', render);
     byId('lowOnly').addEventListener('change', render);
     byId('refreshButton').addEventListener('click', event => run(event.currentTarget, () => refresh()));
