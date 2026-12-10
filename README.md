@@ -153,3 +153,11 @@ with an HTTPS URL:
 4. [vercel.json](vercel.json) proxies `/api/*`, `/voice/*`, `/webhook/*`, `/webhooks/*`,
    and `/health` from Vercel to the Cloud Run backend while serving `/`, `/customer`,
    and `/owner` statically from `web/`.
+
+## Owner access on Cloud Run
+
+Set a private `KIRANA_OWNER_PASSWORD` on the `kirana-backend` Cloud Run service.
+Deploy the backend and the matching Vercel frontend. On the owner page, click
+**Open owner dashboard**, enter `owner` as the username in the browser prompt,
+and enter the configured password. The backend exchanges those credentials for
+the owner session cookie.

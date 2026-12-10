@@ -69,9 +69,8 @@
     .error { color: #8a261c; }
     .demo { margin-top: 24px; }
     .owner-login { width: min(100% - 28px, 400px); margin: 28px auto; }
-    .owner-login form { display: grid; gap: 10px; }
+    .owner-login p { margin-bottom: 12px; }
     .owner-login h2 { margin-bottom: 10px; }
-    #ownerLoginStatus { min-height: 24px; }
 
     @media (max-width: 560px) {
       nav { grid-template-columns: repeat(2, 1fr); }
@@ -96,14 +95,10 @@
       <div><h1>Sharma Kirana</h1><p>Dukaan ka hisaab · Shop manager</p></div>
     </div>
   </header>
-  <section id="ownerLogin" class="card owner-login" aria-labelledby="ownerLoginTitle">
-    <h2 id="ownerLoginTitle">Shopkeeper sign-in</h2>
-    <form id="ownerLoginForm">
-      <label for="ownerPassword">Password</label>
-      <input id="ownerPassword" type="password" maxlength="256" autocomplete="current-password" required>
-      <button class="primary" type="submit">Sign in</button>
-      <p id="ownerLoginStatus" class="error" role="status"></p>
-    </form>
+  <section id="ownerAccess" class="card owner-login" aria-labelledby="ownerAccessTitle" hidden>
+    <h2 id="ownerAccessTitle">Owner dashboard</h2>
+    <p id="ownerAccessMessage" role="status">Open your shop workspace.</p>
+    <a href="/api/owner/access" class="link-button primary">Open owner dashboard</a>
   </section>
   <main class="wrap" id="ownerDashboard" hidden>
     <div class="row" style="justify-content:flex-end;margin-bottom:12px;">
@@ -312,36 +307,14 @@
     function showOwnerDashboard(visible) {
       signedIn = visible;
       byId('ownerDashboard').hidden = !visible;
-      byId('ownerLogin').hidden = visible;
+      byId('ownerNav').hidden = !visible;
+      byId('ownerLogout').hidden = !visible;
+      byId('ownerAccess').hidden = visible;
       if (!visible) {
         state = null;
         if (udhaarReview.open) udhaarReview.close();
       }
     }
-
-    byId('ownerLoginForm').addEventListener('submit', async event => {
-      event.preventDefault();
-      const button = event.submitter;
-      const password = byId('ownerPassword');
-      const message = byId('ownerLoginStatus');
-      button.disabled = true;
-      message.textContent = '';
-      try {
-        const response = await fetch('/api/owner/login', {
-          method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({password: password.value})
-        });
-        const result = await response.json();
-        if (response.status === 404) throw new Error('Owner login is unavailable. The shop backend needs an update.');
-        if (!response.ok) throw new Error(result.detail || 'Could not sign in.');
-        password.value = '';
-        await refresh();
-      } catch (error) {
-        message.textContent = error.message || 'Could not sign in. Try again.';
-      } finally {
-        button.disabled = false;
-      }
-    });
 
     byId('ownerLogout').addEventListener('click', async () => {
       try {
@@ -359,7 +332,8 @@
       });
       if (response.status === 401) {
         showOwnerDashboard(false);
-        throw new Error('Sign in to view the owner dashboard.');
+        byId('ownerAccessMessage').textContent = 'Use the browser prompt to open the shop workspace.';
+        throw new Error('Owner access required.');
       }
       if (!response.ok) throw new Error('Could not reach the shop. Try Refresh.');
       const data = await response.json();
@@ -594,7 +568,14 @@
       byId('orderAlertBanner').hidden = true;
       await refresh('Alerts cleared.');
     }));
-    refresh().catch(() => {});
+    refresh().catch(error => {
+      if (!signedIn) {
+        byId('ownerAccess').hidden = false;
+        if (error.message !== 'Owner access required.') {
+          byId('ownerAccessMessage').textContent = 'The shop backend is unavailable. Try again shortly.';
+        }
+      }
+    });
     setInterval(async () => {
       if (!signedIn || busy) return;
       busy = true;
