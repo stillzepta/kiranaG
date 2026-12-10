@@ -716,14 +716,19 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       await refreshCustomer();
     }
 
-    let voiceRecorder = null;
-    let voiceStream = null;
-    let voiceChunks = [];
-    let browserRec = null;
-    let browserTranscript = '';
     const voiceButton = document.getElementById('voiceButton');
     const voiceStatus = document.getElementById('voiceStatus');
     const voiceInput = document.getElementById('msgInput');
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+    let serverVoiceAvailable = false;
+    let useBrowserNext = false;
+    let voiceSession = null;
+
+    fetch('/api/voice/stt', {cache: 'no-store'})
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { serverVoiceAvailable = data?.available === true; })
+      .catch(() => {});
 
     function resetVoiceButton() {
       voiceButton.setAttribute('aria-pressed', 'false');
@@ -732,127 +737,152 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     }
 
     function cancelVoice() {
-      if (voiceRecorder && voiceRecorder.state !== 'inactive') {
-        voiceRecorder.stop();
-      }
-      if (browserRec) {
-        try { browserRec.abort(); } catch (_) {}
-        browserRec = null;
-      }
-      if (voiceStream) {
-        voiceStream.getTracks().forEach(t => t.stop());
-        voiceStream = null;
-      }
-      voiceRecorder = null;
-      voiceChunks = [];
-      browserTranscript = '';
+      const session = voiceSession;
+      voiceSession = null;
+      session?.cancel();
       resetVoiceButton();
+    }
+
+    function finishVoice(session, transcript, message) {
+      if (voiceSession !== session) return;
+      cancelVoice();
+      if (transcript) {
+        voiceInput.value = [voiceInput.value.trim(), transcript].filter(Boolean).join(' ');
+        voiceStatus.textContent = 'Review the words, then tap Send.';
+        voiceInput.focus();
+      } else {
+        voiceStatus.textContent = message || 'No speech detected. Tap Speak to try again.';
+      }
+    }
+
+    function showListening() {
+      voiceButton.disabled = false;
+      voiceButton.setAttribute('aria-pressed', 'true');
+      voiceButton.textContent = '■ Stop';
+      voiceStatus.textContent = 'Listening… Say “aur” between items, then tap Stop.';
+    }
+
+    function startBrowserVoice(session) {
+      const recognition = new Recognition();
+      recognition.lang = 'en-IN';
+      recognition.interimResults = false;
+      let transcript = '';
+      session.stop = () => recognition.stop();
+      session.cancel = () => {
+        recognition.onend = null;
+        recognition.onerror = null;
+        recognition.abort();
+      };
+      recognition.onstart = () => { if (voiceSession === session) showListening(); };
+      recognition.onresult = event => {
+        transcript = Array.from(event.results, result => result[0].transcript).join(' ').trim();
+      };
+      recognition.onerror = event => {
+        const message = ['not-allowed', 'service-not-allowed'].includes(event.error)
+          ? 'Allow microphone access to speak your order.'
+          : event.error === 'no-speech'
+            ? 'No speech detected. Tap Speak to try again.'
+            : 'Browser dictation could not connect. Try again or use your keyboard microphone.';
+        finishVoice(session, transcript, message);
+      };
+      recognition.onend = () => finishVoice(session, transcript);
+      recognition.start();
+    }
+
+    async function startServerVoice(session) {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      const releaseMic = () => stream.getTracks().forEach(track => track.stop());
+      if (voiceSession !== session) {
+        releaseMic();
+        return;
+      }
+      let recorder;
+      let timer;
+      const upload = new AbortController();
+      session.cancel = () => {
+        clearTimeout(timer);
+        upload.abort();
+        if (recorder?.state === 'recording') recorder.stop();
+        releaseMic();
+      };
+      const mediaType = ['audio/webm', 'audio/mp4'].find(type => MediaRecorder.isTypeSupported(type));
+      recorder = mediaType ? new MediaRecorder(stream, {mimeType: mediaType}) : new MediaRecorder(stream);
+      const chunks = [];
+      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+      recorder.onerror = () => finishVoice(session, '', 'Recording failed. Tap Speak to try again.');
+      session.stop = () => recorder.stop();
+      recorder.onstop = async () => {
+        releaseMic();
+        clearTimeout(timer);
+        if (voiceSession !== session) return;
+        voiceButton.disabled = true;
+        voiceStatus.textContent = 'Transcribing your order…';
+        if (!chunks.length) {
+          finishVoice(session, '');
+          return;
+        }
+
+        try {
+          const mimeType = recorder.mimeType || mediaType || 'audio/webm';
+          const blob = new Blob(chunks, {type: mimeType});
+          const audio = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+          if (voiceSession !== session) return;
+          const response = await fetch('/api/voice/stt', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({audio_base64: audio, mime_type: mimeType}),
+            signal: upload.signal
+          });
+          const data = await response.json();
+          if (!response.ok || !data.success) throw new Error('Transcription failed');
+          finishVoice(session, data.transcript);
+        } catch {
+          if (voiceSession !== session) return;
+          useBrowserNext = Boolean(Recognition);
+          finishVoice(session, '', useBrowserNext
+            ? 'Voice service is unavailable. Tap Speak to try browser dictation.'
+            : 'Voice service is unavailable. Use your keyboard microphone or type your order.');
+        }
+      };
+      recorder.start();
+      timer = setTimeout(() => {
+        if (voiceSession === session && recorder.state === 'recording') recorder.stop();
+      }, 20000);
+      showListening();
     }
 
     voiceButton.addEventListener('click', async () => {
       if (!activePhone) return;
-      if (voiceRecorder && voiceRecorder.state === 'recording') {
+      if (voiceSession) {
         voiceButton.disabled = true;
-        voiceStatus.textContent = 'Transcribing your order…';
-        if (browserRec) {
-          try { browserRec.stop(); } catch (_) {}
-        }
-        voiceRecorder.stop();
+        voiceStatus.textContent = 'Finishing your transcript…';
+        voiceSession.stop();
         return;
       }
 
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-        voiceStatus.textContent = 'Microphone recording is unavailable in this browser.';
+      const useServer = serverVoiceAvailable && canRecord && !useBrowserNext;
+      if (!useServer && !Recognition) {
+        voiceStatus.textContent = 'Voice typing is unavailable here. Use your keyboard microphone or type your order.';
         return;
       }
 
+      const session = {stop() {}, cancel() {}};
+      voiceSession = session;
+      voiceButton.disabled = true;
+      voiceStatus.textContent = 'Starting microphone…';
       try {
-        voiceButton.disabled = true;
-        voiceStatus.textContent = 'Starting microphone…';
-        voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
-        voiceRecorder = mimeType ? new MediaRecorder(voiceStream, { mimeType }) : new MediaRecorder(voiceStream);
-        voiceChunks = [];
-        browserTranscript = '';
-
-        // Run browser SpeechRecognition in parallel as seamless fallback if remote Sarvam key isn't set
-        const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (Recognition) {
-          try {
-            browserRec = new Recognition();
-            browserRec.lang = 'en-IN';
-            browserRec.interimResults = false;
-            browserRec.onresult = e => {
-              browserTranscript = Array.from(e.results, r => r[0].transcript).join(' ').trim();
-            };
-            browserRec.onerror = () => {};
-            browserRec.start();
-          } catch (_) {
-            browserRec = null;
-          }
-        }
-
-        voiceRecorder.ondataavailable = e => {
-          if (e.data && e.data.size > 0) voiceChunks.push(e.data);
-        };
-
-        voiceRecorder.onstop = async () => {
-          const usedMime = voiceRecorder?.mimeType || 'audio/webm';
-          const blob = new Blob(voiceChunks, { type: usedMime });
-          if (voiceStream) {
-            voiceStream.getTracks().forEach(t => t.stop());
-            voiceStream = null;
-          }
-          voiceRecorder = null;
-          voiceChunks = [];
-
-          let finalTranscript = '';
-          let langLabel = 'en-IN';
-          try {
-            const reader = new FileReader();
-            const base64 = await new Promise((resolve, reject) => {
-              reader.onloadend = () => resolve(reader.result);
-              reader.onerror = reject;
-              reader.readAsDataURL(blob);
-            });
-            const res = await fetch('/api/voice/stt', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ audio_base64: base64, mime_type: usedMime })
-            });
-            if (res.ok) {
-              const data = await res.json();
-              if (data.success && data.transcript) {
-                finalTranscript = data.transcript;
-                langLabel = data.language_code || 'en-IN';
-              }
-            }
-          } catch (_) {}
-
-          if (!finalTranscript && browserTranscript) {
-            finalTranscript = browserTranscript;
-          }
-          browserRec = null;
-          browserTranscript = '';
-          resetVoiceButton();
-
-          if (!finalTranscript) {
-            voiceStatus.textContent = 'No speech detected. Tap 🎙 Speak and try again.';
-            return;
-          }
-          voiceInput.value = [voiceInput.value.trim(), finalTranscript].filter(Boolean).join(' ');
-          voiceStatus.textContent = `Heard (${langLabel}): "${finalTranscript}"`;
-          await sendMessage();
-        };
-
-        voiceRecorder.start();
-        voiceButton.disabled = false;
-        voiceButton.setAttribute('aria-pressed', 'true');
-        voiceButton.textContent = '■ Stop';
-        voiceStatus.textContent = 'Listening… Speak your order, then tap ■ Stop.';
-      } catch {
-        cancelVoice();
-        voiceStatus.textContent = 'Allow microphone access to use voice ordering.';
+        if (useServer) await startServerVoice(session);
+        else startBrowserVoice(session);
+      } catch (error) {
+        if (voiceSession !== session) return;
+        finishVoice(session, '', error.name === 'NotAllowedError'
+          ? 'Allow microphone access to speak your order.'
+          : 'Could not start the microphone. Try again or type your order.');
       }
     });
 

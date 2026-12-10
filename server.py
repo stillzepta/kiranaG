@@ -15,7 +15,7 @@ from xml.sax.saxutils import escape as xml_escape
 import httpx
 from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from agent.kirana_agent import KiranaAgent
@@ -474,35 +474,52 @@ class VoiceSTTRequest(BaseModel):
     mime_type: str = "audio/webm"
 
 
+@app.get("/api/voice/stt")
+async def voice_stt_capability() -> Response:
+    available = bool(os.environ.get("SARVAM_API_KEY", "").strip())
+    return JSONResponse({"available": available}, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/voice/stt")
-async def voice_stt(req: VoiceSTTRequest) -> dict:
-    """Transcribe Hinglish/English voice order using Sarvam AI Saarika STT."""
+async def voice_stt(req: VoiceSTTRequest) -> Response:
+    """Transcribe a short browser recording with the configured speech provider."""
     sarvam_key = os.environ.get("SARVAM_API_KEY", "").strip()
     if not sarvam_key:
-        return {"success": False, "error": "SARVAM_API_KEY is not configured."}
+        return JSONResponse({"success": False, "error": "Voice service is unavailable."}, status_code=503)
 
-    raw_b64 = req.audio_base64.split(",")[-1]
+    mime_type = req.mime_type.split(";", 1)[0].strip().lower()
+    extensions = {"audio/webm": "webm", "audio/mp4": "mp4", "audio/wav": "wav", "audio/ogg": "ogg"}
+    ext = extensions.get(mime_type)
+    if ext is None:
+        return JSONResponse({"success": False, "error": "Unsupported recording type."}, status_code=415)
+
+    raw_b64 = req.audio_base64.rsplit(",", 1)[-1]
+    if len(raw_b64) > 4_000_000:
+        return JSONResponse({"success": False, "error": "Recording is too large."}, status_code=413)
     try:
-        audio_bytes = base64.b64decode(raw_b64)
-    except Exception:
-        return {"success": False, "error": "Invalid audio data."}
+        audio_bytes = base64.b64decode(raw_b64, validate=True)
+    except ValueError:
+        audio_bytes = b""
+    if not audio_bytes:
+        return JSONResponse({"success": False, "error": "Invalid audio data."}, status_code=400)
 
-    ext = "mp4" if "mp4" in req.mime_type else ("wav" if "wav" in req.mime_type else "webm")
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
-            "https://api.sarvam.ai/speech-to-text",
-            headers={"api-subscription-key": sarvam_key},
-            files={"file": (f"order.{ext}", audio_bytes, req.mime_type)},
-            data={"model": "saarika:v2.5", "language_code": "unknown"},
-        )
-    if resp.status_code != 200:
-        return {"success": False, "error": f"Sarvam STT error ({resp.status_code}): {resp.text[:200]}"}
-    data = resp.json()
-    return {
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                "https://api.sarvam.ai/speech-to-text",
+                headers={"api-subscription-key": sarvam_key},
+                files={"file": (f"order.{ext}", audio_bytes, mime_type)},
+                data={"model": "saarika:v2.5", "language_code": "unknown"},
+            )
+        resp.raise_for_status()
+        data = resp.json()
+    except (httpx.HTTPError, ValueError):
+        return JSONResponse({"success": False, "error": "Voice service is unavailable."}, status_code=502)
+    return JSONResponse({
         "success": True,
         "transcript": (data.get("transcript") or "").strip(),
         "language_code": data.get("language_code", ""),
-    }
+    })
 
 
 @app.post("/webhook/voice")
