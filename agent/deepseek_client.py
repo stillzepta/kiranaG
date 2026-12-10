@@ -14,8 +14,9 @@ SKILL_PATH = Path(__file__).resolve().parent / "SKILL.md"
 _FALLBACK_SYSTEM_PROMPT = (
     "You are Kirana Uncle, an Indian kirana store assistant (Hinglish & English). "
     "Return ONLY valid JSON: "
-    '{"intent":"order|availability_check|confirm|cancel|cart|suggestions|chitchat|unknown",'
-    '"items":[{"raw":str,"query":str,"quantity":int,"is_memory_ref":bool}],"reply":str}. '
+    '{"intent":"order|availability_check|recipe|confirm|cancel|cart|suggestions|chitchat|unknown",'
+    '"dish":str,"items":[{"raw":str,"query":str,"quantity":int,"is_memory_ref":bool}],"reply":str}. '
+    "For dish/recipe requests ('make momo', 'biryani banana hai'), use intent='recipe', set dish, and list ingredients in items. "
     "Preserve exact store product names when given; normalize typos/Devanagari; never invent prices or stock."
 )
 
@@ -105,14 +106,14 @@ class DeepSeekClient:
     async def parse_order(self, text: str, catalog_names: list[str] | None = None) -> dict[str, Any] | None:
         if not self.enabled:
             return None
-        catalog_hint = ", ".join(catalog_names[:20]) if catalog_names else ""
+        catalog_hint = ", ".join(catalog_names) if catalog_names else ""
         system_content = self.system_prompt + (
             f"\n\nStore catalog: {catalog_hint}" if catalog_hint else ""
         )
         payload: dict[str, Any] = {
             "model": self.model,
             "temperature": 0,
-            "max_tokens": 350,
+            "max_tokens": 600,
             "messages": [
                 {"role": "system", "content": system_content},
                 {"role": "user", "content": text},

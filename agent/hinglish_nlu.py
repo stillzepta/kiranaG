@@ -129,11 +129,37 @@ class ParsedItem:
     product_id: str | None = None
 
 
+FALLBACK_RECIPES: dict[str, tuple[str, list[str]]] = {
+    "momo": ("Veg Momo", ["maida", "veggies", "ginger garlic paste", "soy sauce", "cooking oil", "salt"]),
+    "momos": ("Veg Momo", ["maida", "veggies", "ginger garlic paste", "soy sauce", "cooking oil", "salt"]),
+    "biryani": ("Biryani", ["basmati rice", "biryani masala", "veggies", "dahi", "ginger garlic paste", "cooking oil", "butter", "salt"]),
+    "biriyani": ("Biryani", ["basmati rice", "biryani masala", "veggies", "dahi", "ginger garlic paste", "cooking oil", "butter", "salt"]),
+    "chai": ("Masala Chai", ["chai", "doodh", "cheeni"]),
+}
+
+RECIPE_MARKERS = (
+    "want to make",
+    "wanna make",
+    "like to make",
+    "how to make",
+    "banana hai",
+    "banani hai",
+    "banane ke liye",
+    "banane ka",
+    "recipe",
+    "ingredients for",
+    "ingredients to make",
+    "kya kya lagega",
+    "kya saman chahiye",
+)
+
+
 @dataclass
 class ParsedIntent:
     intent: str
     items: list[ParsedItem] = field(default_factory=list)
     raw_text: str = ""
+    dish: str = ""
 
 
 def parse_message(
@@ -203,6 +229,17 @@ def parse_message(
         c in lower for c in (",", " aur ", "chahiye", "de do", "maggi", "doodh")
     ):
         return ParsedIntent(intent="history_check", raw_text=raw)
+
+    # 6b. Dish / recipe request fallback (DeepSeek handles arbitrary dishes when enabled)
+    if any(m in lower for m in RECIPE_MARKERS):
+        for key, (dish_name, ing_queries) in FALLBACK_RECIPES.items():
+            if re.search(rf"\b{re.escape(key)}\b", lower):
+                return ParsedIntent(
+                    intent="recipe",
+                    dish=dish_name,
+                    items=[ParsedItem(raw=q, query=q, quantity=1) for q in ing_queries],
+                    raw_text=raw,
+                )
 
     # 7. Availability question vs Order
     is_avail_q = any(m in lower for m in AVAILABILITY_MARKERS) or (
