@@ -68,10 +68,6 @@
     #status { min-height: 26px; margin: 8px 0; }
     .error { color: #8a261c; }
     .demo { margin-top: 24px; }
-    .owner-login { width: min(100% - 28px, 400px); margin: 28px auto; }
-    .owner-login form { display: grid; gap: 10px; }
-    .owner-login h2 { margin-bottom: 10px; }
-    #ownerLoginStatus { min-height: 24px; }
 
     @media (max-width: 560px) {
       nav { grid-template-columns: repeat(2, 1fr); }
@@ -96,19 +92,7 @@
       <div><h1>Sharma Kirana</h1><p>Dukaan ka hisaab · Shop manager</p></div>
     </div>
   </header>
-  <section id="ownerLogin" class="card owner-login" aria-labelledby="ownerLoginTitle">
-    <h2 id="ownerLoginTitle">Shopkeeper sign-in</h2>
-    <form id="ownerLoginForm">
-      <label for="ownerPassword">Password</label>
-      <input id="ownerPassword" type="password" maxlength="256" autocomplete="current-password" required>
-      <button class="primary" type="submit">Sign in</button>
-      <p id="ownerLoginStatus" class="error" role="status"></p>
-    </form>
-  </section>
-  <main class="wrap" id="ownerDashboard" hidden>
-    <div class="row" style="justify-content:flex-end;margin-bottom:12px;">
-      <button type="button" id="ownerLogout">Sign out</button>
-    </div>
+  <main class="wrap" id="ownerDashboard">
     <div class="summary" aria-label="Shop overview">
       <button type="button" data-tab="stock" data-low="true"><strong id="lowCount">—</strong> Need stock</button>
       <button type="button" data-tab="bills"><strong id="billCount">—</strong> Recent bills</button>
@@ -307,60 +291,10 @@
       byId('status').classList.toggle('error', error);
     }
 
-    let signedIn = false;
-
-    function showOwnerDashboard(visible) {
-      signedIn = visible;
-      byId('ownerDashboard').hidden = !visible;
-      byId('ownerLogin').hidden = visible;
-      if (!visible) {
-        state = null;
-        if (udhaarReview.open) udhaarReview.close();
-      }
-    }
-
-    byId('ownerLoginForm').addEventListener('submit', async event => {
-      event.preventDefault();
-      const button = event.submitter;
-      const password = byId('ownerPassword');
-      const message = byId('ownerLoginStatus');
-      button.disabled = true;
-      message.textContent = '';
-      try {
-        const response = await fetch('/api/owner/login', {
-          method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({password: password.value})
-        });
-        const result = await response.json();
-        if (response.status === 404) throw new Error('Owner login is unavailable. The shop backend needs an update.');
-        if (!response.ok) throw new Error(result.detail || 'Could not sign in.');
-        password.value = '';
-        await refresh();
-      } catch (error) {
-        message.textContent = error.message || 'Could not sign in. Try again.';
-      } finally {
-        button.disabled = false;
-      }
-    });
-
-    byId('ownerLogout').addEventListener('click', async () => {
-      try {
-        const response = await fetch('/api/owner/logout', {method: 'POST'});
-        if (!response.ok) throw new Error();
-        window.location.reload();
-      } catch {
-        status('Could not sign out. Try again.', true);
-      }
-    });
-
     async function request(url, body) {
       const response = await fetch(url, body === undefined ? {cache: 'no-store'} : {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
       });
-      if (response.status === 401) {
-        showOwnerDashboard(false);
-        throw new Error('Sign in to view the owner dashboard.');
-      }
       if (!response.ok) throw new Error('Could not reach the shop. Try Refresh.');
       const data = await response.json();
       if (data.success === false || data.error) throw new Error(data.error || 'Could not save. Try again.');
@@ -384,7 +318,6 @@
 
     async function refresh(message = 'Shop details updated.') {
       state = await request('/api/owner/state?customer=' + encodeURIComponent(customer));
-      showOwnerDashboard(true);
       updateOwnerSummary();
       render();
       status(message);
@@ -594,9 +527,9 @@
       byId('orderAlertBanner').hidden = true;
       await refresh('Alerts cleared.');
     }));
-    refresh().catch(() => {});
+    refresh().catch(error => status(error.message, true));
     setInterval(async () => {
-      if (!signedIn || busy) return;
+      if (busy) return;
       busy = true;
       try {
         state = await request('/api/owner/state?customer=' + encodeURIComponent(customer));

@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hmac
 import os
 import re
-import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -16,7 +14,7 @@ from urllib.parse import parse_qs
 from xml.sax.saxutils import escape as xml_escape
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel
@@ -175,59 +173,6 @@ async def index() -> str:
     return page
 
 
-OWNER_SESSION_COOKIE = "kirana_owner_session"
-OWNER_SESSION_AGE = 8 * 60 * 60
-
-
-class OwnerLoginRequest(BaseModel):
-    password: str
-
-
-def _owner_password() -> str:
-    return os.environ.get("KIRANA_OWNER_PASSWORD", "").strip()
-
-
-def _owner_signature(password: str, payload: str) -> str:
-    return hmac.digest(password.encode(), f"kirana-owner:{payload}".encode(), "sha256").hex()
-
-
-def require_owner(request: Request) -> None:
-    password = _owner_password()
-    token = request.cookies.get(OWNER_SESSION_COOKIE, "")
-    payload, _, signature = token.rpartition(".")
-    expires, _, nonce = payload.partition(".")
-    if (
-        not password or len(nonce) != 24 or len(expires) > 12
-        or not expires.isascii() or not expires.isdigit() or int(expires) <= time.time()
-        or not hmac.compare_digest(signature.encode(), _owner_signature(password, payload).encode())
-    ):
-        raise HTTPException(401, "Sign in to view the owner dashboard.")
-
-
-@app.post("/api/owner/login")
-async def owner_login(req: OwnerLoginRequest, request: Request) -> Response:
-    password = _owner_password()
-    if not password:
-        raise HTTPException(503, "Owner login has not been configured.")
-    if not hmac.compare_digest(req.password.encode(), password.encode()):
-        raise HTTPException(401, "Incorrect password.")
-    payload = f"{int(time.time()) + OWNER_SESSION_AGE}.{secrets.token_hex(12)}"
-    response = JSONResponse({"signed_in": True}, headers={"Cache-Control": "no-store"})
-    response.set_cookie(
-        OWNER_SESSION_COOKIE, f"{payload}.{_owner_signature(password, payload)}",
-        max_age=OWNER_SESSION_AGE, httponly=True, samesite="strict", path="/api",
-        secure=request.url.hostname not in {"127.0.0.1", "localhost", "::1"},
-    )
-    return response
-
-
-@app.post("/api/owner/logout")
-async def owner_logout() -> Response:
-    response = JSONResponse({"signed_in": False}, headers={"Cache-Control": "no-store"})
-    response.delete_cookie(OWNER_SESSION_COOKIE, path="/api")
-    return response
-
-
 @app.get("/owner", response_class=HTMLResponse)
 async def owner_dashboard() -> str:
     return OWNER_HTML.read_text(encoding="utf-8")
@@ -262,7 +207,7 @@ async def get_customer_state(response: Response, customer: str = "9876543210") -
     }
 
 
-@app.get("/api/owner/state", dependencies=[Depends(require_owner)])
+@app.get("/api/owner/state")
 async def get_state(response: Response, customer: str = "9876543210") -> dict:
     response.headers["Cache-Control"] = "no-store"
     await _ensure_ready()
@@ -355,12 +300,12 @@ async def get_cart(customer: str = "9876543210") -> dict:
     return {"cart": agent._quote_info(cart) if cart else None}
 
 
-@app.get("/api/invoices", dependencies=[Depends(require_owner)])
+@app.get("/api/invoices")
 async def invoices(limit: int = 20) -> dict:
     return await hub.call_tool("list_recent_bills", {"limit": max(1, min(limit, 100))})
 
 
-@app.get("/api/invoices/{invoice_id}", dependencies=[Depends(require_owner)])
+@app.get("/api/invoices/{invoice_id}")
 async def invoice(invoice_id: str) -> dict:
     return await hub.call_tool("get_bill", {"bill_id": invoice_id})
 
@@ -412,7 +357,7 @@ async def download_bill_pdf(bill_id: str, customer: str = Query(...)) -> Respons
     )
 
 
-@app.post("/api/inventory/restock", dependencies=[Depends(require_owner)])
+@app.post("/api/inventory/restock")
 async def restock_item(req: RestockRequest) -> dict:
     await _ensure_ready()
     trace: list[dict] = []
@@ -427,7 +372,7 @@ async def restock_item(req: RestockRequest) -> dict:
     return res
 
 
-@app.post("/api/drafts/generate", dependencies=[Depends(require_owner)])
+@app.post("/api/drafts/generate")
 async def generate_low_stock_drafts() -> dict:
     await _ensure_ready()
     trace: list[dict] = []
@@ -442,7 +387,7 @@ async def generate_low_stock_drafts() -> dict:
     return res
 
 
-@app.post("/api/drafts/{draft_id}/edit", dependencies=[Depends(require_owner)])
+@app.post("/api/drafts/{draft_id}/edit")
 async def edit_draft(draft_id: str, req: DraftUpdateRequest) -> dict:
     await _ensure_ready()
     trace: list[dict] = []
@@ -457,7 +402,7 @@ async def edit_draft(draft_id: str, req: DraftUpdateRequest) -> dict:
     return res
 
 
-@app.post("/api/drafts/{draft_id}/send", dependencies=[Depends(require_owner)])
+@app.post("/api/drafts/{draft_id}/send")
 async def send_draft(draft_id: str) -> dict:
     async with demo_lock:
         return await hub.call_tool("mark_draft_sent", {"draft_id": draft_id})
@@ -574,7 +519,7 @@ async def pay_via_udhaar(req: PaymentOrderRequest) -> dict:
     return res
 
 
-@app.post("/api/notifications/clear", dependencies=[Depends(require_owner)])
+@app.post("/api/notifications/clear")
 async def clear_notifications() -> dict:
     conn = get_connection()
     conn.execute("DELETE FROM owner_notifications")
@@ -584,7 +529,7 @@ async def clear_notifications() -> dict:
     return {"cleared": True}
 
 
-@app.post("/api/reset", dependencies=[Depends(require_owner)])
+@app.post("/api/reset")
 async def reset_demo() -> dict:
     async with demo_lock:
         init_db(reset=True)

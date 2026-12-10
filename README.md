@@ -14,6 +14,57 @@ A browser-based ordering assistant and shopkeeper dashboard for a neighbourhood 
 4. **`kirana-supplier`** ([mcp_servers/supplier_server.py](mcp_servers/supplier_server.py))
    - Prepares editable reorder drafts grouped by supplier (`draft_reorder_message`, `update_reorder_draft`, `list_reorder_drafts`) for review in the shopkeeper dashboard.
 
+## End-to-End Userflow
+
+```mermaid
+flowchart TD
+    WEB["Web Chat (/customer): 10-digit login, Hinglish text, Quick-Add, Mic STT"]
+    CALL["Phone Call (Twilio): /voice/incoming and /voice/gather"]
+    WA["WhatsApp (Meta Cloud API): /webhooks/whatsapp"]
+    OWNER["Shopkeeper (/owner): Stock, Bills, Supplier & Udhaar"]
+
+    CART["Normalize Phone and Load 1-Hour SQLite Cart"]
+    NLU["KiranaAgent: Hinglish NLU + Optional DeepSeek with Customer Memory"]
+    INTENT{"Intent Routing"}
+    MCP["4 MCP Servers (stdio): Memory, Inventory, Billing, Supplier"]
+    QUOTE["Provisional Integer-Paise Quote (quote_id) + Proposed Substitutes"]
+
+    GATE{"Explicit Confirmation Gate"}
+    MODIFY["Modify Cart, Pick Substitute, or Skip Item"]
+    CANCEL["Cancel Cart or 3 Silent Call Retries"]
+    CHECKOUT["Atomic checkout_quote: Recheck Stock, Deduct Inventory, Create BILL-xxxx"]
+
+    PAY["Web: Take Away or Deliver Now -> UPI QR or Shop Udhaar"]
+    REPLY["Phone Call (Polly.Aditi TTS + Hangup) / WhatsApp Receipt"]
+    SYNC["SQLite + Supabase Sync -> Live /owner Alerts, Low-Stock Drafts & Udhaar Review"]
+
+    WEB --> CART
+    CALL --> CART
+    WA --> CART
+    CART --> NLU
+    NLU --> INTENT
+    INTENT -->|"Order, Recall, Recipe, Check"| MCP
+    MCP --> QUOTE
+    QUOTE --> GATE
+
+    GATE -->|"Confirm / haan / keypad 1"| CHECKOUT
+    GATE -->|"Add item or choose substitute"| MODIFY
+    MODIFY --> MCP
+    GATE -->|"Cancel or timeout"| CANCEL
+
+    CHECKOUT --> PAY
+    CHECKOUT --> REPLY
+    CHECKOUT --> SYNC
+    PAY --> SYNC
+    OWNER -->|"Restock, Send Supplier Drafts, Review Udhaar"| SYNC
+```
+
+1. **Entry & Customer Identity:** Customers enter through Web Chat (`/`, `/customer` — text, Quick-Add, or browser mic via `/api/voice/stt`), Twilio Voice (`/voice/incoming` → `/voice/gather`), or Meta WhatsApp (`/webhooks/whatsapp`), while shopkeepers manage store operations at `/owner`.
+2. **Language Understanding & Memory:** `KiranaAgent` loads any active 1-hour SQLite cart, parses with local Hinglish NLU (`agent/hinglish_nlu.py`), and optionally invokes DeepSeek (`agent/deepseek_client.py`) with catalog names and customer memory (recent bills, frequent items, and recent chat) to route orders, past-order recall, recipe ingredients, suggestions, or stock checks.
+3. **Authoritative MCP Execution:** `MCPHub` calls the 4 `stdio` MCP servers (`kirana-customer-memory`, `kirana-inventory`, `kirana-billing`, `kirana-supplier`) to resolve history, match aliases, propose in-stock substitutes, and generate an integer-paise quote (`calculate_bill`) bound to a `quote_id`.
+4. **Explicit Confirmation Gate:** No order is placed until the customer confirms (`Confirm`, `"haan"`, `"confirm"`, or keypad `1`). Adding items or choosing a substitute refreshes the quote; `"cancel"` or 3 silent call retries clear or end the session without checkout.
+5. **Fulfillment, Payment & Owner Sync:** `checkout_quote` atomically commits the bill and deducts stock. Web customers choose **Take Away** or **Deliver Now**, then settle via **UPI QR** (`/api/payments/upi`) or **Shop Udhaar** (`/api/payments/udhaar`); phone callers hear the receipt via `Polly.Aditi` before hangup. Bills, chats, Udhaar balances, low-stock supplier drafts, and notifications sync across SQLite and Supabase to `/owner`.
+
 ## Setup
 
 ```bash
