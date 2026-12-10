@@ -146,6 +146,28 @@
         <input type="search" id="stockSearch" aria-label="Search products" placeholder="Find Maggi, milk, biscuits…">
         <label><input type="checkbox" id="lowOnly" checked style="min-height:0"> Low or no stock only</label>
       </div>
+      <details id="addProductBox" class="card" style="margin-top:12px;">
+        <summary>+ List New Product</summary>
+        <form id="addProductForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:8px;">
+          <input name="name" type="text" placeholder="Product name (e.g. Tata Salt 1kg)" required>
+          <input name="brand" type="text" placeholder="Brand (e.g. Tata)" value="Local">
+          <select name="category">
+            <option value="staples">Staples</option>
+            <option value="biscuits">Biscuits &amp; Snacks</option>
+            <option value="dairy">Dairy</option>
+            <option value="noodles">Noodles</option>
+            <option value="beverages">Beverages</option>
+            <option value="bread">Bread</option>
+            <option value="tea_coffee">Tea &amp; Coffee</option>
+          </select>
+          <input name="unit" type="text" placeholder="Unit (packet, kg, bottle)" value="packet" required>
+          <input name="price" type="number" min="1" step="0.5" placeholder="Price (₹)" required style="width:100%;">
+          <input name="stock" type="number" min="0" placeholder="Initial stock" value="15" required style="width:100%;">
+          <input name="low_stock_threshold" type="number" min="0" placeholder="Low-stock alert at" value="5" required style="width:100%;">
+          <input name="aliases" type="text" placeholder="Aliases (e.g. namak, salt)">
+          <button type="submit" class="primary" style="grid-column:1 / -1;">Add Product to Store</button>
+        </form>
+      </details>
       <div id="stockList" class="list"></div>
     </section>
     <section id="billsPanel" aria-label="Bills" hidden><div id="billList" class="list"></div></section>
@@ -497,6 +519,28 @@
       run(event.submitter, async () => {
         await request('/api/inventory/restock', {product_id: form.dataset.product, delta});
         await refresh(delta + ' added to stock.');
+      });
+    });
+
+    byId('addProductForm').addEventListener('submit', event => {
+      event.preventDefault();
+      const fd = new FormData(event.target);
+      const payload = {
+        name: String(fd.get('name') || '').trim(),
+        brand: String(fd.get('brand') || 'Local').trim(),
+        category: String(fd.get('category') || 'staples'),
+        unit: String(fd.get('unit') || 'packet').trim(),
+        price: Number(fd.get('price')),
+        stock: Number(fd.get('stock')),
+        low_stock_threshold: Number(fd.get('low_stock_threshold')),
+        aliases: String(fd.get('aliases') || '').trim(),
+      };
+      run(event.submitter, async () => {
+        const res = await request('/api/inventory/add', payload);
+        event.target.reset();
+        byId('addProductBox').open = false;
+        byId('lowOnly').checked = false;
+        await refresh(`Listed "${res.product.name}" (₹${res.product.price}, ${res.product.stock} in stock).`);
       });
     });
 

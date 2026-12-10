@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sys
+import uuid
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -231,6 +233,81 @@ def list_inventory() -> dict:
     rows = conn.execute("SELECT * FROM products ORDER BY category, name").fetchall()
     conn.close()
     return {"products": [row_to_dict(r) for r in rows]}
+
+
+@mcp.tool()
+def add_product(
+    name: str,
+    brand: str = "Local",
+    category: str = "staples",
+    unit: str = "packet",
+    price_rupees: float = 0.0,
+    stock: int = 0,
+    low_stock_threshold: int = 5,
+    aliases: list[str] | None = None,
+    supplier_id: str | None = None,
+) -> dict:
+    """List a new product in the store inventory."""
+    init_db()
+    clean_name = name.strip()
+    if not clean_name:
+        return {"success": False, "error": "Product name is required."}
+    if price_rupees <= 0:
+        return {"success": False, "error": "Price must be greater than 0."}
+    if stock < 0 or low_stock_threshold < 0:
+        return {"success": False, "error": "Stock and threshold cannot be negative."}
+
+    slug = re.sub(r"[^a-z0-9]+", "_", clean_name.lower()).strip("_")[:24] or "item"
+    product_id = f"prod_{slug}_{uuid.uuid4().hex[:4]}"
+    price_paise = int(round(float(price_rupees) * 100))
+
+    cat = (category or "staples").strip().lower()
+    if not supplier_id:
+        if cat in ("dairy", "bread"):
+            supplier_id = "sup_dairy"
+        elif cat == "beverages":
+            supplier_id = "sup_beverages"
+        else:
+            supplier_id = "sup_fmcg"
+
+    alias_list = [clean_name.lower()]
+    short_name = re.sub(r"\s*\([^)]*\)", "", clean_name).strip().lower()
+    if short_name and short_name not in alias_list:
+        alias_list.append(short_name)
+    for a in (aliases or []):
+        al = str(a).strip().lower()
+        if al and al not in alias_list:
+            alias_list.append(al)
+
+    conn = get_connection()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            """INSERT INTO products
+            (id, name, brand, category, unit, price_paise, stock, low_stock_threshold, aliases, substitute_ids, supplier_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                product_id,
+                clean_name,
+                (brand or "Local").strip(),
+                cat,
+                (unit or "packet").strip(),
+                price_paise,
+                int(stock),
+                int(low_stock_threshold),
+                json.dumps(alias_list),
+                json.dumps([]),
+                supplier_id,
+            ),
+        )
+        row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+        conn.execute("COMMIT")
+        conn.close()
+        return {"success": True, "product": row_to_dict(row)}
+    except Exception as exc:
+        conn.execute("ROLLBACK")
+        conn.close()
+        return {"success": False, "error": str(exc)}
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 from urllib.parse import parse_qs
 from xml.sax.saxutils import escape as xml_escape
 
@@ -366,6 +367,42 @@ async def download_bill_pdf(bill_id: str, customer: str = Query(...)) -> Respons
     )
 
 
+class AddProductRequest(BaseModel):
+    name: str
+    brand: str = "Local"
+    category: str = "staples"
+    unit: str = "packet"
+    price: float
+    stock: int = 10
+    low_stock_threshold: int = 5
+    aliases: str = ""
+
+
+@app.post("/api/inventory/add")
+async def add_new_product(req: AddProductRequest) -> dict:
+    await _ensure_ready()
+    trace: list[dict] = []
+    alias_list = [a.strip() for a in req.aliases.split(",") if a.strip()] if req.aliases else []
+    res = await hub.call_tool(
+        "add_product",
+        {
+            "name": req.name,
+            "brand": req.brand,
+            "category": req.category,
+            "unit": req.unit,
+            "price_rupees": req.price,
+            "stock": req.stock,
+            "low_stock_threshold": req.low_stock_threshold,
+            "aliases": alias_list,
+        },
+        trace=trace,
+    )
+    if trace:
+        recent_mcp_traces[:0] = trace
+        del recent_mcp_traces[40:]
+    return res
+
+
 @app.post("/api/inventory/restock")
 async def restock_item(req: RestockRequest) -> dict:
     await _ensure_ready()
@@ -606,6 +643,7 @@ async def reset_demo() -> dict:
 class VoiceSTTRequest(BaseModel):
     audio_base64: str
     mime_type: str = "audio/webm"
+    language_code: Literal["unknown", "hi-IN", "en-IN"] = "unknown"
 
 
 @app.get("/api/voice/stt")
@@ -643,7 +681,7 @@ async def voice_stt(req: VoiceSTTRequest) -> Response:
                 "https://api.sarvam.ai/speech-to-text",
                 headers={"api-subscription-key": sarvam_key},
                 files={"file": (f"order.{ext}", audio_bytes, mime_type)},
-                data={"model": "saarika:v2.5", "language_code": "unknown"},
+                data={"model": "saaras:v4", "language_code": req.language_code, "mode": "transcribe"},
             )
         resp.raise_for_status()
         data = resp.json()
