@@ -3,149 +3,97 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KiranaG · Shop Manager</title>
+  <title>Sharma Kirana · Shop manager</title>
   <style>
     :root {
-      color-scheme: dark;
-      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      color: #f8fafc;
-      --muted: #c7d2fe;
-      --line: rgba(255, 255, 255, 0.18);
-      --glass: rgba(255, 255, 255, 0.09);
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      color: #163224;
+      background: #f5f7f1;
+      --muted: #4d6255;
+      --line: #d7e1d6;
+      --green: #174d37;
     }
     * { box-sizing: border-box; }
     #udhaarReviewList[hidden] { display: none; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      background:
-        radial-gradient(circle at 50% 20%, rgba(79, 110, 255, 0.55) 0%, rgba(34, 56, 168, 0.5) 32%, rgba(12, 20, 66, 0.94) 68%, #070c26 100%),
-        #070c26;
-      color: #f8fafc;
-    }
-    header {
-      background: rgba(255, 255, 255, 0.06);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border-bottom: 1px solid var(--line);
-      color: white;
-    }
-    .wrap { max-width: 980px; margin: auto; padding: 20px clamp(14px, 4vw, 32px); }
+    body { margin: 0; }
+    header { background: var(--green); color: white; }
+    .wrap { max-width: 960px; margin: auto; padding: 20px clamp(14px, 4vw, 32px); }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     h1, h2, h3, p { margin: 0; }
-    h1 { font-size: clamp(22px, 5vw, 28px); letter-spacing: -0.4px; }
-    h2 { font-size: 21px; }
-    h3 { font-size: 16px; }
-    header p { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    h1 { font-size: clamp(22px, 5vw, 30px); }
+    h2 { font-size: 23px; }
+    h3 { font-size: 17px; }
+    header p { color: #d6ede0; }
     button, input, textarea, select, .link-button {
       font: inherit;
-      min-height: 42px;
-      border-radius: 999px;
+      min-height: 44px;
+      border-radius: 8px;
     }
     button, .link-button {
-      padding: 8px 16px;
+      padding: 8px 14px;
       border: 1px solid var(--line);
-      background: rgba(255, 255, 255, 0.1);
-      color: #ffffff;
-      font-weight: 600;
+      background: #fff;
+      color: var(--green);
+      font-weight: 650;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      backdrop-filter: blur(12px);
-      transition: background 0.15s ease, transform 0.15s ease;
     }
-    button:hover { background: rgba(255, 255, 255, 0.18); }
     button:disabled { opacity: .6; cursor: wait; }
-    :focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
-    .primary, nav [aria-current="true"] {
-      color: #0f172a;
-      background: #ffffff;
-      border-color: #ffffff;
-    }
-    .primary:hover, nav [aria-current="true"]:hover { background: #e0e7ff; }
-    nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
-    .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
-    .summary button {
-      display: grid; justify-content: start; text-align: left; padding: 16px 18px;
-      border-radius: 24px;
-      background: var(--glass);
-      backdrop-filter: blur(22px);
-      -webkit-backdrop-filter: blur(22px);
-    }
-    .summary strong { font-size: 26px; margin-bottom: 2px; }
-    .card {
-      padding: 18px;
-      background: var(--glass);
-      backdrop-filter: blur(22px);
-      -webkit-backdrop-filter: blur(22px);
-      border: 1px solid var(--line);
-      border-radius: 24px;
-      box-shadow: 0 20px 50px rgba(4, 9, 36, 0.35);
-    }
-    .list { display: grid; gap: 10px; margin-top: 12px; }
+    :focus-visible { outline: 3px solid #946000; outline-offset: 3px; }
+    .primary, nav [aria-current="true"] { color: white; background: var(--green); border-color: var(--green); }
+    nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+    .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+    .summary button { display: grid; justify-content: start; text-align: left; padding: 12px; }
+    .summary strong { font-size: 24px; }
+    .card { padding: 14px; background: white; border: 1px solid var(--line); border-radius: 12px; }
+    .list { display: grid; gap: 8px; margin-top: 12px; }
     .section-title { margin-bottom: 8px; }
     .details, .muted { color: var(--muted); }
-    .tag {
-      display: inline-block; font-weight: 600; font-size: 12px;
-      padding: 4px 10px; border-radius: 999px; margin-top: 6px;
-      background: rgba(52, 211, 153, 0.18); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.35);
-    }
-    .low { background: rgba(251, 191, 36, 0.2); color: #fde68a; border-color: rgba(251, 191, 36, 0.4); }
-    .empty { background: rgba(239, 68, 68, 0.22); color: #fecaca; border-color: rgba(239, 68, 68, 0.45); }
+    .tag { display: inline-block; font-weight: 650; padding: 3px 8px; border-radius: 5px; margin-top: 5px; background: #e6efe7; }
+    .low { background: #fff1c7; color: #694500; }
+    .empty { background: #fce2de; color: #8a261c; }
     form, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; }
-    input, select, textarea {
-      border: 1px solid var(--line);
-      color: #ffffff;
-      background: rgba(255, 255, 255, 0.08);
-      padding: 10px 14px;
-      outline: none;
-    }
-    textarea { border-radius: 18px; display: block; width: 100%; resize: vertical; margin: 10px 0; }
-    input[type="number"] { width: 82px; text-align: center; }
-    input[type="search"] { width: min(100%, 320px); }
+    input, select, textarea { border: 1px solid #8b9e90; color: inherit; background: white; padding: 8px; }
+    input[type="number"] { width: 72px; }
+    input[type="search"] { width: min(100%, 300px); }
+    textarea { display: block; width: 100%; resize: vertical; margin: 9px 0; }
     details { margin-top: 10px; }
-    summary { cursor: pointer; font-weight: 650; padding: 8px 0; color: #e0e7ff; }
-    ul { margin-bottom: 0; padding-left: 22px; color: #e2e8f0; }
-    pre { overflow-wrap: anywhere; white-space: pre-wrap; color: #e2e8f0; font-size: 12.5px; }
-    #status { min-height: 24px; margin: 8px 0; font-size: 13px; }
-    .error { color: #fca5a5; }
-    .owner-login { width: min(100% - 28px, 400px); margin: 48px auto; }
-    .owner-login form { display: grid; gap: 12px; }
+    summary { cursor: pointer; font-weight: 650; padding: 8px 0; }
+    ul { margin-bottom: 0; padding-left: 22px; }
+    pre { overflow-wrap: anywhere; white-space: pre-wrap; }
+    #status { min-height: 26px; margin: 8px 0; }
+    .error { color: #8a261c; }
+    .demo { margin-top: 24px; }
+    .owner-login { width: min(100% - 28px, 400px); margin: 28px auto; }
+    .owner-login form { display: grid; gap: 10px; }
     .owner-login h2 { margin-bottom: 10px; }
     #ownerLoginStatus { min-height: 24px; }
 
     @media (max-width: 560px) {
       nav { grid-template-columns: repeat(2, 1fr); }
-      .summary button { font-size: 14px; padding: 12px; }
+      .summary button { font-size: 14px; padding: 8px; }
       .stock-card form { width: 100%; }
     }
     .alert-banner {
-      background: rgba(52, 211, 153, 0.18);
-      backdrop-filter: blur(20px);
-      color: #ecfdf5;
-      border: 1.5px solid rgba(52, 211, 153, 0.6);
-      border-radius: 22px;
-      padding: 14px 18px;
-      margin-bottom: 14px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      animation: pulseAlert 1.4s ease-in-out 3;
+      background: #14532d; color: #ecfdf5; border: 2px solid #22c55e; border-radius: 14px;
+      padding: 14px 16px; margin-bottom: 12px; display: flex; justify-content: space-between;
+      align-items: center; gap: 12px; animation: pulseAlert 1.4s ease-in-out 3;
     }
     .alert-banner[hidden] { display: none; }
     @keyframes pulseAlert {
-      0%, 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.45); }
-      50% { box-shadow: 0 0 0 12px rgba(52, 211, 153, 0); }
+      0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5); }
+      50% { box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); }
     }
   </style>
 </head>
 <body>
   <header>
     <div class="wrap row">
-      <div><h1>KiranaG · Shop Manager</h1><p>Dukaan ka hisaab · Live Store Control</p></div>
+      <div><h1>Sharma Kirana</h1><p>Dukaan ka hisaab · Shop manager</p></div>
     </div>
   </header>
   <section id="ownerLogin" class="card owner-login" aria-labelledby="ownerLoginTitle">
