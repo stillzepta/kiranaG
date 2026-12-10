@@ -1,6 +1,18 @@
 # Apna Kirana AI — MCP-Powered Kirana Store Agent
 
-A browser-based ordering assistant and shopkeeper dashboard for a neighbourhood Indian kirana store, powered by **4 real MCP servers** connected over `stdio`, SQLite persistence with integer-paise pricing, and atomic checkout transactions.
+A browser chatbot and shopkeeper dashboard for a neighbourhood Indian kirana store. Customers can order in Hinglish, choose substitutes, and review their bills. Shopkeepers can check inventory, see new orders and payment status, and prepare supplier reorders.
+
+The browser chatbot is the MVP ordering channel. WhatsApp is outside the MVP. Phone ordering is available through the optional Twilio Voice adapter.
+
+## Technology
+
+| Technology | Role |
+| --- | --- |
+| DeepSeek API | Interprets casual Hinglish orders and uses catalog and purchase context to understand requests. The built-in Hinglish parser also handles the demo order. |
+| Supabase | Syncs chat messages, customer records and udhaar balances, bills, and owner notifications through PostgREST. |
+| SQLite | Stores inventory, carts, purchase history, and supplier drafts, and keeps stock deductions and billing in one transaction. Prices use integer paise. |
+| FastAPI and MCP | FastAPI runs the agent and connects it to four MCP servers over `stdio`. |
+| Vercel and Google Cloud Run | Vercel serves the browser app and forwards API requests to FastAPI on Cloud Run. |
 
 ## Architecture (4 MCP Servers)
 
@@ -20,11 +32,10 @@ A browser-based ordering assistant and shopkeeper dashboard for a neighbourhood 
 flowchart TD
     WEB["Web Chat (/customer): 10-digit login, Hinglish text, Quick-Add, Mic STT"]
     CALL["Phone Call (Twilio): /voice/incoming and /voice/gather"]
-    WA["WhatsApp (Meta Cloud API): /webhooks/whatsapp"]
     OWNER["Shopkeeper (/owner): Stock, Bills, Supplier & Udhaar"]
 
     CART["Normalize Phone and Load 1-Hour SQLite Cart"]
-    NLU["KiranaAgent: Hinglish NLU + Optional DeepSeek with Customer Memory"]
+    NLU["KiranaAgent: DeepSeek API + Hinglish Parser with Customer Memory"]
     INTENT{"Intent Routing"}
     MCP["4 MCP Servers (stdio): Memory, Inventory, Billing, Supplier"]
     QUOTE["Provisional Integer-Paise Quote (quote_id) + Proposed Substitutes"]
@@ -35,12 +46,11 @@ flowchart TD
     CHECKOUT["Atomic checkout_quote: Recheck Stock, Deduct Inventory, Create BILL-xxxx"]
 
     PAY["Web: Take Away or Deliver Now -> UPI QR or Shop Udhaar"]
-    REPLY["Phone Call (Polly.Aditi TTS + Hangup) / WhatsApp Receipt"]
+    REPLY["Phone Call Receipt via Text-to-Speech"]
     SYNC["SQLite + Supabase Sync -> Live /owner Alerts, Low-Stock Drafts & Udhaar Review"]
 
     WEB --> CART
     CALL --> CART
-    WA --> CART
     CART --> NLU
     NLU --> INTENT
     INTENT -->|"Order, Recall, Recipe, Check"| MCP
@@ -56,14 +66,13 @@ flowchart TD
     CHECKOUT --> REPLY
     CHECKOUT --> SYNC
     PAY --> SYNC
-    OWNER -->|"Restock, Send Supplier Drafts, Review Udhaar"| SYNC
+    OWNER -->|"Review Stock, Supplier Drafts, and Udhaar"| SYNC
 ```
 
-1. **Entry & Customer Identity:** Customers enter through Web Chat (`/`, `/customer` — text, Quick-Add, or browser mic via `/api/voice/stt`), Twilio Voice (`/voice/incoming` → `/voice/gather`), or Meta WhatsApp (`/webhooks/whatsapp`), while shopkeepers manage store operations at `/owner`.
-2. **Language Understanding & Memory:** `KiranaAgent` loads any active 1-hour SQLite cart, parses with local Hinglish NLU (`agent/hinglish_nlu.py`), and optionally invokes DeepSeek (`agent/deepseek_client.py`) with catalog names and customer memory (recent bills, frequent items, and recent chat) to route orders, past-order recall, recipe ingredients, suggestions, or stock checks.
-3. **Authoritative MCP Execution:** `MCPHub` calls the 4 `stdio` MCP servers (`kirana-customer-memory`, `kirana-inventory`, `kirana-billing`, `kirana-supplier`) to resolve history, match aliases, propose in-stock substitutes, and generate an integer-paise quote (`calculate_bill`) bound to a `quote_id`.
-4. **Explicit Confirmation Gate:** No order is placed until the customer confirms (`Confirm`, `"haan"`, `"confirm"`, or keypad `1`). Adding items or choosing a substitute refreshes the quote; `"cancel"` or 3 silent call retries clear or end the session without checkout.
-5. **Fulfillment, Payment & Owner Sync:** `checkout_quote` atomically commits the bill and deducts stock. Web customers choose **Take Away** or **Deliver Now**, then settle via **UPI QR** (`/api/payments/upi`) or **Shop Udhaar** (`/api/payments/udhaar`); phone callers hear the receipt via `Polly.Aditi` before hangup. Bills, chats, Udhaar balances, low-stock supplier drafts, and notifications sync across SQLite and Supabase to `/owner`.
+1. Customers order from the browser chatbot at `/` or `/customer` using text, Quick-Add, or the microphone. Shopkeepers open the dashboard at `/owner`.
+2. The agent loads the customer's active cart and uses the DeepSeek API or the built-in Hinglish parser to understand the request. MCP tools look up past purchases, match items, and propose available substitutes.
+3. Customers choose a substitute or skip the unavailable item. Billing MCP calculates a fresh quote tied to a `quote_id`. Once the customer confirms, checkout rechecks stock and prices, saves the bill, and deducts inventory in a single SQLite transaction.
+4. The customer chooses **Take Away** or **Deliver Now**, then **Pay Online** or **Add to Udhaar**. The owner dashboard shows the order, payment status, and supplier drafts for low-stock items.
 
 ## Setup
 
@@ -74,6 +83,15 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
+To use DeepSeek and your own Supabase project, set these in the backend environment or a local `.env` file.
+
+| Variable | Value |
+| --- | --- |
+| `DEEPSEEK_API_KEY` | DeepSeek API key for the ordering assistant |
+| `SUPABASE_URL` | Your Supabase project URL |
+| `SUPABASE_KEY` | A Supabase API key with access to the app's tables |
+| `KIRANA_DISABLE_SUPABASE` | Set to `1` for a local rehearsal using SQLite only |
+
 ## Demo & Test Commands
 
 ### 1. Run the Web UI & Shopkeeper Dashboard
@@ -81,76 +99,26 @@ python3 -m venv .venv
 .venv/bin/python run_demo.py
 ```
 
-Open [the browser chatbot](http://127.0.0.1:8000). To rehearse with fresh data, run `KIRANA_DB_PATH="$(mktemp -d)/demo.db" .venv/bin/python run_demo.py`.
+Open [the browser chatbot](http://127.0.0.1:8000). To rehearse with fresh data, run `KIRANA_DISABLE_SUPABASE=1 KIRANA_DB_PATH="$(mktemp -d)/demo.db" .venv/bin/python run_demo.py`. Open [the shopkeeper dashboard](http://127.0.0.1:8000/owner) in a second tab.
 
 ### 2. Live Demo Flow (as Rahul Sharma — `9876543210`)
 1. **Order:** `"Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha."`
    - Recalls **Britannia Good Day Butter Biscuit (75g)** from Rahul's history, sees it is out of stock, and offers quantity-aware substitutes (**Britannia Marie Gold**, **Sunfeast Mom's Magic**, **Parle-G Gold**).
 2. **Choose Substitute:** `"Mom's Magic"`
-   - The agent proposes Mom’s Magic in the first quote. Typing a substitute name shows a new quote before confirmation. With Mom’s Magic, the cart shows the **₹76** itemized quote (`2× Maggi ₹28 + 1× Amul Taaza ₹28 + 1× Mom's Magic ₹20`), and waits for explicit confirmation.
+   - After you choose Mom’s Magic, the cart shows the **₹76** itemized quote (`2× Maggi ₹28 + 1× Amul Taaza ₹28 + 1× Mom's Magic ₹20`), and waits for explicit confirmation.
 3. **Confirm:** `"Confirm"`
-   - Runs atomic `checkout_quote` via Billing MCP, generates **BILL-1002**, deducts inventory (`Maggi` 8→6, `Amul Taaza` 4→3, `Mom's Magic` 14→13), records purchase history, flags low-stock alerts, and creates editable supplier reorder drafts in the **Supplier Drafts** tab.
+   - Runs atomic `checkout_quote` via Billing MCP, generates **BILL-1002**, deducts inventory (`Maggi` 18→16, `Amul Taaza` 4→3, `Mom's Magic` 14→13), records purchase history, flags low-stock alerts, and creates editable supplier reorder drafts under **Supplier messages**. Open **Bills** to check the bill and **Customers** to check the purchase history.
 
 ### 3. Run the Terminal CLI
 ```bash
 .venv/bin/python cli_chat.py
 ```
 
-### 4. Connect to Real WhatsApp (Open-Source QR Bridge)
-In a second terminal (while `run_demo.py` is running on port `8000`):
+### 4. Run Acceptance and Regression Tests
+
 ```bash
-cd /Users/dhairya/Desktop/kirana-store-agent/whatsapp_bridge
-npm install
-DEMO_CUSTOMER=9876543210 npm start
+KIRANA_DISABLE_SUPABASE=1 .venv/bin/python tests/test_demo_flow.py
 ```
-Scan the QR code in **WhatsApp → Linked Devices → Link a Device**, then send `"Bhaiya, 2 Maggi, ek doodh, aur woh wala biscuit jo pichli baar liya tha."` on WhatsApp! (Set `DEMO_CUSTOMER` only if you want any incoming WhatsApp number to use Rahul's seeded demo history; omit it to use each sender's own 10-digit phone number.)
-
-Alternatively, `server.py` also exposes:
-- **Twilio WhatsApp Sandbox Webhook** at `POST /webhook/twilio` (receives `application/x-www-form-urlencoded` `From`/`Body` and returns TwiML XML; set `DEMO_CUSTOMER=9876543210` if you want any WhatsApp number to use Rahul's demo history).
-- **Meta WhatsApp Cloud API Webhook** at `GET/POST /webhook/whatsapp` (configured via `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN`, and `WHATSAPP_PHONE_NUMBER_ID`).
-
-### 5. Run Acceptance & Regression Tests
-```bash
-.venv/bin/python tests/test_demo_flow.py
-```
-
-## Connect WhatsApp Cloud API
-
-WhatsApp calls the FastAPI webhook, which uses the same agent and four local MCP
-servers as browser chat. Deploy the repo with a persistent SQLite volume and one
-application worker for the demo carts. GitHub stores the code. The running
-FastAPI process hosts the webhook and starts the MCP processes.
-
-1. In Meta's WhatsApp API Setup, add your phone as a test recipient and send a
-   sample message. Copy the test sender's **Phone Number ID**, the access token,
-   and the Meta app secret.
-2. Set these variables in your shell or hosting platform's secret settings.
-   The launcher reads the process environment.
-
-   | Variable | Value |
-   | --- | --- |
-   | `WHATSAPP_VERIFY_TOKEN` | A random string you create and also enter in Meta |
-   | `WHATSAPP_APP_SECRET` | Meta app secret for webhook signature verification |
-   | `WHATSAPP_ACCESS_TOKEN` | Cloud API bearer token |
-   | `WHATSAPP_PHONE_NUMBER_ID` | Test or registered sender's Phone Number ID |
-   | `WHATSAPP_GRAPH_VERSION` | Graph API version shown in Meta's sample request, including the leading `v` |
-   | `WHATSAPP_DEMO_SENDER` | Optional verified tester's WhatsApp number with country code and digits only, mapped to Rahul's demo profile |
-
-3. Run `.venv/bin/python run_demo.py`. Configure your HTTPS tunnel or reverse
-   proxy to expose only `/webhooks/whatsapp`. Keep the demo's browser, state,
-   and reset routes private.
-4. Set Meta's callback to `https://YOUR-HOST/webhooks/whatsapp`, enter the verify
-   token and subscribe to the `messages` webhook field.
-5. Message the test number from the configured tester phone. Send the demo order,
-   then `Mom's Magic`, then `Confirm`. The same ₹76 checkout should return as
-   a WhatsApp receipt and appear under Bills in the browser.
-
-For registered non-demo customers, store the phone as WhatsApp sends it
-(country code and digits only). Unregistered numbers are directed to the
-shopkeeper. Text replies are supported. Supplier drafts remain in the dashboard.
-Incoming message IDs are stored in SQLite to avoid reprocessing repeat callbacks.
-If a worker stops midway through handling a new order, check the dashboard
-before asking the customer to retry their confirmation.
 
 ## Turn-based phone ordering (Twilio Voice)
 
@@ -201,9 +169,7 @@ with an HTTPS URL:
      --allow-unauthenticated
    ```
 3. Verify `/health` on the returned `https://...run.app` URL.
-4. [vercel.json](vercel.json) proxies `/api/*`, `/voice/*`, `/webhook/*`, `/webhooks/*`,
-   and `/health` from Vercel to the Cloud Run backend while serving `/`, `/customer`,
-   and `/owner` statically from `web/`.
+4. [vercel.json](vercel.json) forwards browser API requests and `/health` to Cloud Run. Vercel serves the chatbot and owner pages from `public/`.
 
 ## Online Udhaar repayments
 
