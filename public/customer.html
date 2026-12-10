@@ -719,6 +719,8 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
     let voiceRecorder = null;
     let voiceStream = null;
     let voiceChunks = [];
+    let browserRec = null;
+    let browserTranscript = '';
     const voiceButton = document.getElementById('voiceButton');
     const voiceStatus = document.getElementById('voiceStatus');
     const voiceInput = document.getElementById('msgInput');
@@ -733,12 +735,17 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       if (voiceRecorder && voiceRecorder.state !== 'inactive') {
         voiceRecorder.stop();
       }
+      if (browserRec) {
+        try { browserRec.abort(); } catch (_) {}
+        browserRec = null;
+      }
       if (voiceStream) {
         voiceStream.getTracks().forEach(t => t.stop());
         voiceStream = null;
       }
       voiceRecorder = null;
       voiceChunks = [];
+      browserTranscript = '';
       resetVoiceButton();
     }
 
@@ -746,7 +753,10 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
       if (!activePhone) return;
       if (voiceRecorder && voiceRecorder.state === 'recording') {
         voiceButton.disabled = true;
-        voiceStatus.textContent = 'Transcribing with Sarvam AI…';
+        voiceStatus.textContent = 'Transcribing your order…';
+        if (browserRec) {
+          try { browserRec.stop(); } catch (_) {}
+        }
         voiceRecorder.stop();
         return;
       }
@@ -763,6 +773,24 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
         const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
         voiceRecorder = mimeType ? new MediaRecorder(voiceStream, { mimeType }) : new MediaRecorder(voiceStream);
         voiceChunks = [];
+        browserTranscript = '';
+
+        // Run browser SpeechRecognition in parallel as seamless fallback if remote Sarvam key isn't set
+        const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (Recognition) {
+          try {
+            browserRec = new Recognition();
+            browserRec.lang = 'en-IN';
+            browserRec.interimResults = false;
+            browserRec.onresult = e => {
+              browserTranscript = Array.from(e.results, r => r[0].transcript).join(' ').trim();
+            };
+            browserRec.onerror = () => {};
+            browserRec.start();
+          } catch (_) {
+            browserRec = null;
+          }
+        }
 
         voiceRecorder.ondataavailable = e => {
           if (e.data && e.data.size > 0) voiceChunks.push(e.data);
@@ -778,6 +806,8 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
           voiceRecorder = null;
           voiceChunks = [];
 
+          let finalTranscript = '';
+          let langLabel = 'en-IN';
           try {
             const reader = new FileReader();
             const base64 = await new Promise((resolve, reject) => {
@@ -790,31 +820,36 @@ Bataiye aaj kya pack karna hai?<div class="msg-meta">Kirana Uncle</div></div>
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ audio_base64: base64, mime_type: usedMime })
             });
-            if (res.status === 404) {
-              resetVoiceButton();
-              voiceStatus.textContent = 'Sarvam STT route not on remote backend yet — please type or redeploy backend.';
-              return;
+            if (res.ok) {
+              const data = await res.json();
+              if (data.success && data.transcript) {
+                finalTranscript = data.transcript;
+                langLabel = data.language_code || 'en-IN';
+              }
             }
-            const data = await res.json();
-            resetVoiceButton();
-            if (!data.success || !data.transcript) {
-              voiceStatus.textContent = data.error || 'No speech detected. Tap 🎙 Speak and try again.';
-              return;
-            }
-            voiceInput.value = [voiceInput.value.trim(), data.transcript].filter(Boolean).join(' ');
-            voiceStatus.textContent = `Heard (${data.language_code || 'en-IN'}): "${data.transcript}"`;
-            await sendMessage();
-          } catch {
-            resetVoiceButton();
-            voiceStatus.textContent = 'Voice transcription failed. Please try again.';
+          } catch (_) {}
+
+          if (!finalTranscript && browserTranscript) {
+            finalTranscript = browserTranscript;
           }
+          browserRec = null;
+          browserTranscript = '';
+          resetVoiceButton();
+
+          if (!finalTranscript) {
+            voiceStatus.textContent = 'No speech detected. Tap 🎙 Speak and try again.';
+            return;
+          }
+          voiceInput.value = [voiceInput.value.trim(), finalTranscript].filter(Boolean).join(' ');
+          voiceStatus.textContent = `Heard (${langLabel}): "${finalTranscript}"`;
+          await sendMessage();
         };
 
         voiceRecorder.start();
         voiceButton.disabled = false;
         voiceButton.setAttribute('aria-pressed', 'true');
         voiceButton.textContent = '■ Stop';
-        voiceStatus.textContent = 'Listening (Sarvam AI)… Speak your order, then tap ■ Stop.';
+        voiceStatus.textContent = 'Listening… Speak your order, then tap ■ Stop.';
       } catch {
         cancelVoice();
         voiceStatus.textContent = 'Allow microphone access to use voice ordering.';
