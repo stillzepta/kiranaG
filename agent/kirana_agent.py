@@ -210,7 +210,8 @@ class KiranaAgent:
                     parsed.intent = "recipe"
                     recipe_dish = (ai.get("dish") or "").strip() or recipe_dish or "your dish"
                     recipe_intro = (ai.get("reply") or "").strip()
-                elif ai_intent in ("order", "availability_check") and ai.get("items") and not is_recipe_request:
+                elif (ai_intent in ("order", "availability_check") and ai.get("items") and not is_recipe_request
+                      and len(ai["items"]) >= len(parsed.items)):
                     parsed.items = [
                         ParsedItem(
                             raw=i.get("raw", i.get("query", "")),
@@ -607,20 +608,18 @@ class KiranaAgent:
                 search=await self.hub.call_tool("search_product",{"query":item.query},trace=trace); matches=search.get("matches",[])
                 if not matches:
                     recs = await self._recommend_similar_from_history(cid, item.query, item.quantity, trace)
-                    if recs:
-                        used_recs = [r for r in recs if r.get("used_before")]
-                        msg = (
-                            f"'{item.raw}' store mein available nahi hai.\n"
-                            + ("🧠 Aapne pehle yeh use kiya hai aur abhi stock mein similar hai:" if used_recs else "💡 Uski jagah yeh similar options stock mein hain:")
-                        )
-                        return {"reply": msg, "customer": customer, "pending_substitute": [{"requested_name": item.raw, "alternatives": recs}], "mcp_trace": trace}
-                    return {"reply":f"{item.raw} catalog mein nahi mila.","customer":customer,"mcp_trace":trace}
+                    notes.append(f"{item.raw} catalog mein nahi mila.")
+                    missing.append({"requested_name": item.raw, "qty": item.quantity, "alternatives": recs})
+                    continue
                 stocked=[m for m in matches if m["stock"]>=item.quantity]
                 if search.get("ambiguous") and len(stocked)!=1:
                     opts = stocked[:3] if stocked else matches[:3]
-                    return {"reply":"Kaunsa option chahiye? Neeche se choose karein:","customer":customer,"pending_substitute":[{"requested_name":item.raw,"alternatives":opts}],"mcp_trace":trace}
+                    missing.append({"requested_name": item.raw, "qty": item.quantity, "alternatives": opts})
+                    clarification_required = True
+                    continue
                 pid=(stocked or matches)[0]["id"]
-            avail=await self.hub.call_tool("check_availability",{"product_id":pid,"quantity":item.quantity},trace=trace)
+            already_quoted = sum(line["qty"] for line in quote_items if line["product_id"] == pid)
+            avail=await self.hub.call_tool("check_availability",{"product_id":pid,"quantity":already_quoted + item.quantity},trace=trace)
             if avail.get("available"):
                 _merge_item({"product_id":pid,"name":avail["name"],"qty":item.quantity,"unit":avail["unit"],"unit_price":avail["price"],"unit_price_paise":avail["price_paise"]})
             else:

@@ -65,4 +65,12 @@ with tempfile.TemporaryDirectory() as directory:
         changed = chat('haan', quote_id=q['quote_id'])
         assert changed['provisional_bill']['total'] == 56 and 'stock' in changed['reply'].lower()
         assert len(state()['bills']) == len(before['bills']) and stock(state())['prod_maggi'] == stock(before)['prod_maggi']
+        reset()
+        multi = chat('2 Maggi 1 doodh 2 Maggi')
+        assert {i['product_id']: i['qty'] for i in multi['quote']['items']} == {'prod_maggi': 4, 'prod_doodh_amul': 1}
+        assert multi['provisional_bill']['total'] == 84
+        chat('cancel')
+        partial = chat('दो मैगी, unknownitem, एक दूध')
+        assert partial['pending_substitute'] and not partial['awaiting_confirmation']
+        assert chat('skip')['provisional_bill']['total'] == 56
         print('Confirmation, retry, cancellation, customer isolation, stock and price checks passed.')

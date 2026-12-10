@@ -397,8 +397,18 @@ def parse_message(
 
 
 def extract_order_items(text: str) -> list[ParsedItem]:
-    norm = re.sub(r"[.!?;]+", ",", text.strip())
-    norm = re.sub(r"\s+(?:aur|and|&|\+)\s+", ",", norm, flags=re.IGNORECASE)
+    words = {"एक": "ek", "दो": "do", "तीन": "teen", "चार": "chaar",
+             "मैगी": "maggi", "दूध": "doodh", "नमक": "salt", "बिस्कुट": "biscuit",
+             "चाहिए": "chahiye", "और": "aur"}
+    norm = re.sub(r"[ऀ-ॣ०-ॿ]+", lambda match: words.get(match[0], match[0]), text.strip())
+    norm = re.sub(r"^\s*(?:(?:bhaiya|please|mujhe|i want|i need|give me|add)\s+)+", "", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"[!?;।\n]+|(?<!\d)\.|\.(?!\d)", ",", norm)
+    norm = re.sub(r"\b(?:aur|and)\b|[+&]", ",", norm, flags=re.IGNORECASE)
+    # A new quantity starts the next item in dictated lists without punctuation.
+    # Keep pack sizes such as "500 ml" and "1 kg" with their product.
+    norm = re.sub(r"(?<=\S)\s+(?=(?:\d+|ek|one|two|teen|three|chaar|four)\s+(?!(?:kg|g|ml|l|litres?|grams?)\b)[^\W\d_])",
+                  ",", norm, flags=re.IGNORECASE)
+    norm = re.sub(r"(?<!\bde)(?<!\bkar)(?<!\bbhej)(?<=\S)\s+do\s+(?!(?:please|ji)\b)(?=[^\W\d_])", ",do ", norm, flags=re.IGNORECASE)
     chunks = [c.strip() for c in norm.split(",") if c.strip()]
 
     items: list[ParsedItem] = []
